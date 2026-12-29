@@ -79,7 +79,7 @@ class MainActivity : FragmentActivity() {
             waitingForShizuku = false
             if (page == "Shizuku") {
                 if (grant == PackageManager.PERMISSION_GRANTED) registerThroughShizuku()
-                else report("Access was declined. You can allow Pebble Wear in Shizuku’s authorized apps.")
+                else report("Access was declined. You can allow Pebble Full in Shizuku’s authorized apps.")
             }
         }
     }
@@ -155,7 +155,7 @@ class MainActivity : FragmentActivity() {
         val heading = when (page) {
             "Health" -> "Health history"
             "Settings" -> "Settings"
-            "About" -> "About Pebble Wear"
+            "About" -> "About Pebble Full"
             "Setup" -> "Set up your watch"
             "Shizuku" -> "Connect to Pebble"
             "Computer" -> "Set up with a computer"
@@ -210,7 +210,7 @@ class MainActivity : FragmentActivity() {
                 setOnClickListener { navigate(back) }
             }, LinearLayout.LayoutParams(dp(context, 44), dp(context, 44)))
         }
-        addView(title(context, "Pebble Wear", 18, INK), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(context, 10) })
+        addView(title(context, "Pebble Full", 18, INK), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(context, 10) })
     }
 
     private fun action(label: String, primary: Boolean = false, fn: () -> Unit) {
@@ -264,7 +264,7 @@ class MainActivity : FragmentActivity() {
 
         row("Health history", "Bring in activity and sleep from Health Connect.") { navigate("Health") }
         if (!linked) {
-            row("Use without a phone", "Open Pebble Wear on your watch to use PebbleOS on its own.")
+            row("Use without a phone", "Open Pebble Full on your watch to use PebbleOS on its own.")
         }
     }
 
@@ -279,7 +279,7 @@ class MainActivity : FragmentActivity() {
         }
         val steps = listOf("Find your watch", "Turn on the connection", "Get the Pebble app", "Add the watch to Pebble", "Finish in Pebble")
         val detail = when (step) {
-            0 -> "Pair your watch as usual. Open Pebble Wear on it and keep it nearby."
+            0 -> "Pair your watch as usual. Open Pebble Full on it and keep it nearby."
             1 -> "$watchName is selected. Turn on the connection to link it to this phone."
             2 -> "Install the official Pebble app on this phone, then return here."
             3 -> "Add your watch to the official Pebble app to use your account and app library."
@@ -394,8 +394,8 @@ class MainActivity : FragmentActivity() {
         }
         row("Pebble’s Health Connect export", "If you use this virtual watch only, keep export off in the official Pebble app.", ::openPebble)
         if (prefs.contains("watch")) {
-            row("Clear watch health cache", "Remove measurements stored by Pebble Wear on this watch.") {
-                confirmWatchAction("Clear watch health cache?", "This clears measurements stored by Pebble Wear on the watch. Your health provider keeps its original records.", "clearHealth", "Watch health cache cleared.")
+            row("Clear watch health cache", "Remove measurements stored by Pebble Full on this watch.") {
+                confirmWatchAction("Clear watch health cache?", "This clears measurements stored by Pebble Full on the watch. Your health provider keeps its original records.", "clearHealth", "Watch health cache cleared.")
             }
         }
         if (source != null) {
@@ -427,7 +427,7 @@ class MainActivity : FragmentActivity() {
         if (prefs.getBoolean("pebbleAdded", false)) {
             row("Name in Pebble", "In Devices, use Rename in the watch’s menu.", ::openPebble)
         }
-        row("About Pebble Wear", "Version and compatibility.") { navigate("About") }
+        row("About Pebble Full", "Version and compatibility.") { navigate("About") }
     }
     private fun watchSettings() {
         val options = watchOptions
@@ -508,7 +508,7 @@ class MainActivity : FragmentActivity() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                report("Couldn’t update the watch. Check the connection and install matching Pebble Wear versions.")
+                report("Couldn’t update the watch. Check the connection and install matching Pebble Full versions.")
             } finally {
                 updatingWatch = false
             }
@@ -538,7 +538,8 @@ class MainActivity : FragmentActivity() {
     }
     private fun about() {
         row("Version", BuildConfig.VERSION_NAME)
-        row("Using your watchface", "Open Pebble on your watch to see your Pebble face. When you leave the app, Wear OS returns to your system watchface.")
+        row("Project", "Unofficial fullscreen build of Pebble Wear by sidevesh. Source project: github.com/sidevesh/pebble-wear")
+        row("Using your watchface", "Tap the bottom of the screen to toggle controls. Swipe up from the bottom for Wear OS apps. The face returns to fullscreen after sleep.")
         row("App compatibility", "Choose apps that support your Pebble watch model. Apps with settings or a phone component need the official Pebble app.")
     }
     private fun toggleBridge(value: Boolean): Boolean {
@@ -550,7 +551,7 @@ class MainActivity : FragmentActivity() {
             report(if (value) "Phone connection turned on." else "Phone connection turned off.")
             true
         } catch (error: IllegalStateException) {
-            report("The phone connection could not start. Keep Pebble Wear open and try again.")
+            report("The phone connection could not start. Keep Pebble Full open and try again.")
             false
         } catch (error: SecurityException) {
             report("The phone connection could not start. Check app permissions and try again.")
@@ -572,7 +573,7 @@ class MainActivity : FragmentActivity() {
                 }
                 if (page != origin) return@launch
                 when (nodes.size) {
-                    0 -> report("We couldn’t find your watch. Open Pebble Wear on the watch and keep it nearby.")
+                    0 -> report("We couldn’t find your watch. Open Pebble Full on the watch and keep it nearby.")
                     1 -> selectWatch(nodes.first())
                     else -> {
                         report("Choose the watch you want to use.")
@@ -642,7 +643,7 @@ class MainActivity : FragmentActivity() {
                     registerThroughShizuku()
                 }
                 Shizuku.shouldShowRequestPermissionRationale() ->
-                    report("Allow Pebble Wear in Shizuku’s authorized apps, then try again.")
+                    report("Allow Pebble Full in Shizuku’s authorized apps, then try again.")
                 else -> {
                     waitingForShizuku = true
                     Shizuku.requestPermission(shizukuPermissionRequest)
@@ -686,7 +687,7 @@ class MainActivity : FragmentActivity() {
                 throw cancelled
             } catch (error: Exception) {
                 android.util.Log.w("PebbleRegistration", "Shizuku registration failed", error)
-                if (page == "Shizuku") report("Couldn’t add the watch. Check Pebble Wear’s access in Shizuku and try again.")
+                if (page == "Shizuku") report("Couldn’t add the watch. Check Pebble Full’s access in Shizuku and try again.")
             } finally {
                 registeringWatch = false
             }

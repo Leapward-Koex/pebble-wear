@@ -24,7 +24,7 @@ public final class HealthRationaleActivity extends Activity {
         PhoneUi.add(body, PhoneUi.row(this, "What Pebble reads",
             "Sleep, walking and running workouts, steps, distance, calories, and heart rate come from the health app you choose.", null), 8);
         PhoneUi.add(body, PhoneUi.row(this, "Where it goes",
-            "Pebble Wear reads Health Connect and sends a copy to your watch. It skips data written by the official Pebble app.", null), 8);
+            "Pebble Full reads Health Connect and sends a copy to your watch. It skips data written by the official Pebble app.", null), 8);
         PhoneUi.add(body, PhoneUi.row(this, "Who records it",
             "Wear OS and your health provider record the measurements. Pebble uses the records they make available.", null), 8);
         PhoneUi.add(body, PhoneUi.row(this, "Manage access and history",

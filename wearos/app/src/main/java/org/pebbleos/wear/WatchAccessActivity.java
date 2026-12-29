@@ -32,7 +32,7 @@ public final class WatchAccessActivity extends FragmentActivity {
         var title = Ui.title(this, "Watch access", 23);
         title.setGravity(Gravity.CENTER);
         Ui.add(body, title);
-        Ui.add(body, Ui.text(this, "Use Pebble Wear on your phone for settings.", 14, Ui.MUTED));
+        Ui.add(body, Ui.text(this, "Use Pebble Full on your phone for settings.", 14, Ui.MUTED));
         button("Restart Pebble safely", () -> new AlertDialog.Builder(this)
             .setTitle("Restart Pebble safely?")
             .setMessage("Pebble opens at its home screen. The last app and background worker won’t reopen.")

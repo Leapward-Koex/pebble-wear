@@ -73,7 +73,7 @@ object HealthSync {
                 clear(context)
                 if (prefs.getString("source", null) == previous) prefs.edit().remove("source").apply()
             }
-            return "Choose a health data source in Pebble Wear."
+            return "Choose a health data source in Pebble Full."
         }
         val synced=revision(context)
         val zone = ZoneId.systemDefault()

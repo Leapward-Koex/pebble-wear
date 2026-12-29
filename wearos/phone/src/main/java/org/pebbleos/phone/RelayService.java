@@ -32,7 +32,7 @@ public final class RelayService extends Service {
             enable(context, true);
             return true;
         } catch (IllegalStateException | SecurityException error) {
-            status(context, "Open Pebble Wear to restore the phone connection.");
+            status(context, "Open Pebble Full to restore the phone connection.");
             android.util.Log.w("PebbleRelay", "Could not restore the phone connection", error);
             return false;
         }
@@ -77,7 +77,7 @@ public final class RelayService extends Service {
             new NotificationChannel("relay","Pebble watch connection",NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);
         startForeground(1,new Notification.Builder(this,"relay").setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Pebble Wear").setContentText("Your watch connection is on").setOngoing(true).setContentIntent(open).build());
+            .setContentTitle("Pebble Full").setContentText("Your watch connection is on").setOngoing(true).setContentIntent(open).build());
         active = this;
         Wearable.getCapabilityClient(this).addListener(capabilities,"pebble_firmware")
             .addOnFailureListener(error -> status(this,"Watch connection unavailable"));
@@ -193,7 +193,7 @@ public final class RelayService extends Service {
         try { if (server != null) server.close(); } catch (IOException ignored) {}
         io.shutdownNow();
         boolean enabled = getSharedPreferences("bridge", 0).getBoolean("relay", false);
-        status(this, enabled ? "Open Pebble Wear to restore the phone connection." : "Phone connection is off");
+        status(this, enabled ? "Open Pebble Full to restore the phone connection." : "Phone connection is off");
         super.onDestroy();
     }
 }

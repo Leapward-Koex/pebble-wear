@@ -3,7 +3,7 @@ android {
     namespace 'org.pebbleos.phone'
     compileSdk 36
     defaultConfig {
-        applicationId 'org.pebbleos.wear'
+        applicationId 'org.pebbleos.full'
         minSdk 28
         targetSdk 36
         versionCode rootProject.ext.pebbleVersionCode

@@ -48,6 +48,26 @@ final class PebbleView extends View {
     private int touchX, touchY;
     private final Runnable openWearApps;
     private boolean bottomGesture;
+    private boolean controlsPinned;
+    private boolean controlsVisible;
+    private final Runnable hideControls = () -> {
+        controlsVisible = false;
+        invalidate();
+    };
+
+    private void showControlsBriefly() {
+        removeCallbacks(hideControls);
+        controlsVisible = true;
+        postDelayed(hideControls, 3500);
+        invalidate();
+    }
+
+    private void resetControls() {
+        removeCallbacks(hideControls);
+        controlsVisible = false;
+        controlsPinned = false;
+        bottomGesture = false;
+    }
     private float swipeX, swipeY;
     private long ambientMinute = Long.MIN_VALUE;
     private long ambientPlacementMinute = Long.MIN_VALUE;
@@ -58,7 +78,12 @@ final class PebbleView extends View {
     }
 
     boolean faceAmbient() { return true; }
-    void hidden(boolean value) { hidden = value; }
+    void hidden(boolean value) {
+        hidden = value;
+        if (value) {
+            resetControls();
+        }
+    }
     void newFrame() {
         RuntimeBridge bridge = RuntimeBridge.INSTANCE;
         long previous = frameGeneration;
@@ -69,7 +94,10 @@ final class PebbleView extends View {
         }
     }
     void ambient(boolean value) {
-        ambient=value;
+        ambient = value;
+        if (value) {
+            resetControls();
+        }
         if(!value) { ambientMinute=Long.MIN_VALUE;RuntimeBridge.INSTANCE.cancelAmbient(); }
         invalidate();
     }
@@ -110,7 +138,8 @@ final class PebbleView extends View {
         lastStatus = null;
         if (ambient) {
             int shift = (int)((System.currentTimeMillis() / 60000) % 7) - 3;
-            float size = Math.min(getWidth(), getHeight()) * .78f;
+            // A three-pixel shift on both axes needs five pixels of radial clearance.
+            float size = Math.max(1, Math.min(getWidth(), getHeight()) - 10);
             ambientTarget.set((getWidth()-size)/2 + shift, (getHeight()-size)/2 + shift,
                 (getWidth()+size)/2 + shift, (getHeight()+size)/2 + shift);
             // Retain the actual Pebble image. Firmware sleeps between bounded captures.
@@ -118,12 +147,15 @@ final class PebbleView extends View {
             paint.setFilterBitmap(!lowBit); canvas.drawBitmap(ambientFrame(), null, ambientTarget, paint); paint.setColorFilter(null);
             return;
         }
-        float size = Math.min(getWidth(), getHeight()) * .82f;
+        float size = Math.min(getWidth(), getHeight()) * (controlsPinned ? .82f : 1f);
         display.set((getWidth() - size) / 2, (getHeight() - size) / 2,
                     (getWidth() + size) / 2, (getHeight() + size) / 2);
         // The guest image is scaled fractionally on most Wear displays.
         paint.setFilterBitmap(true);
         canvas.drawBitmap(frame, null, display, paint);
+        if (!controlsPinned && !controlsVisible && keys.size() == 0) {
+            return;
+        }
         paint.setAntiAlias(true);
         control(canvas,getWidth()*.045f,getHeight()*.52f,0);
         control(canvas,getWidth()*.84f,getHeight()*.23f,1);
@@ -161,7 +193,16 @@ final class PebbleView extends View {
             if (action == MotionEvent.ACTION_UP) {
                 bottomGesture = false;
                 float rise = swipeY - event.getY();
-                if (rise >= getHeight() * .12f && Math.abs(event.getX() - swipeX) < rise) openWearApps.run();
+                float horizontalDistance = Math.abs(event.getX() - swipeX);
+                if (rise >= getHeight() * .12f && horizontalDistance < rise) {
+                    openWearApps.run();
+                } else if (Math.abs(rise) < getHeight() * .06f && horizontalDistance < getWidth() * .06f
+                        && keys.size() == 0 && touchPointer == -1) {
+                    boolean pinControls = !controlsPinned;
+                    resetControls();
+                    controlsPinned = pinControls;
+                    invalidate();
+                }
             } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
                 bottomGesture = false;
             }
@@ -179,15 +220,23 @@ final class PebbleView extends View {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN:
                 float dx = x - display.centerX(), dy = y - display.centerY();
-                boolean outside = dx * dx + dy * dy > display.width() * display.width() / 4;
+                float controlRadius = Math.min(getWidth(), getHeight()) * .41f;
+                boolean outside = dx * dx + dy * dy > controlRadius * controlRadius;
                 int key = -1;
-                if (outside && x < getWidth() * .20f) key = 0;
-                else if (outside && x > getWidth() * .70f)
+                if (outside && x < getWidth() * .20f) {
+                    key = 0;
+                } else if (outside && x > getWidth() * .70f) {
                     key = y < getHeight() * .36f ? 1 : y > getHeight() * .64f ? 3 : 2;
+                }
                 if (key >= 0) {
+                    showControlsBriefly();
                     if (keys.indexOfValue(key) < 0) RuntimeBridge.INSTANCE.key(key, true);
                     keys.put(pointer, key);
-                } else if (!outside && touchPointer < 0) { touchPointer = pointer; touching = true; touchX = touchY = -1; }
+                } else if ((!controlsPinned || !outside) && touchPointer < 0) {
+                    touchPointer = pointer;
+                    touching = true;
+                    touchX = touchY = -1;
+                }
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP:
