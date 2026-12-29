@@ -8,6 +8,7 @@ import org.junit.Test;
 import org.junit.Before;
 import org.junit.After;
 import org.junit.runner.RunWith;
+import org.pebbleos.bridge.WatchOptions;
 import java.io.*;
 import static org.junit.Assert.*;
 
@@ -15,17 +16,26 @@ import static org.junit.Assert.*;
 public final class AmbientSnapshotTest {
     private SharedPreferences runtime;
     private Boolean previousKeepRunning;
+    private String previousDisplay;
+    private String previousAmbientMode;
 
-    @Before public void enableContinuousMode() {
-        runtime = InstrumentationRegistry.getInstrumentation().getTargetContext().getSharedPreferences("runtime", 0);
-        previousKeepRunning = runtime.contains("keepRunning") ? runtime.getBoolean("keepRunning", false) : null;
-        runtime.edit().putBoolean("keepRunning", true).commit();
+    @Before public void enableContinuousPebbleSnapshots() {
+        runtime = InstrumentationRegistry.getInstrumentation().getTargetContext().getSharedPreferences(RuntimeService.PREFS, 0);
+        previousKeepRunning = runtime.contains(WatchOptions.KEEP_RUNNING) ? runtime.getBoolean(WatchOptions.KEEP_RUNNING, false) : null;
+        previousDisplay = runtime.getString(WatchOptions.DISPLAY, null);
+        previousAmbientMode = runtime.getString(WatchOptions.AOD_MODE, null);
+        runtime.edit().putBoolean(WatchOptions.KEEP_RUNNING, true)
+                .putString(WatchOptions.AOD_MODE, WatchOptions.AOD_PEBBLE).commit();
     }
 
-    @After public void restoreExecutionMode() {
-        var update = runtime.edit();
-        if (previousKeepRunning == null) update.remove("keepRunning");
-        else update.putBoolean("keepRunning", previousKeepRunning);
+    @After public void restorePreferences() {
+        var update = runtime.edit().putString(WatchOptions.DISPLAY, previousDisplay)
+                .putString(WatchOptions.AOD_MODE, previousAmbientMode);
+        if (previousKeepRunning == null) {
+            update.remove(WatchOptions.KEEP_RUNNING);
+        } else {
+            update.putBoolean(WatchOptions.KEEP_RUNNING, previousKeepRunning);
+        }
         update.commit();
     }
 
@@ -43,8 +53,7 @@ public final class AmbientSnapshotTest {
         SystemClock.sleep(4000);
         shell("input keyevent KEYCODE_WAKEUP");
         SystemClock.sleep(500);
-        var prefs = target.getSharedPreferences("runtime", 0);
-        prefs.edit().putBoolean("faceAmbient", false).putString("renderMode","saver").commit();
+        runtime.edit().putString(WatchOptions.DISPLAY, "saver").commit();
         boolean exempt = target.getSystemService(android.os.PowerManager.class).isIgnoringBatteryOptimizations(target.getPackageName());
         if (!exempt) shell("dumpsys deviceidle whitelist +" + target.getPackageName());
         try {
@@ -69,7 +78,6 @@ public final class AmbientSnapshotTest {
 
         } finally {
             if (!exempt) shell("dumpsys deviceidle whitelist -" + target.getPackageName());
-            prefs.edit().putString("renderMode","balanced").commit();
             shell("input keyevent KEYCODE_WAKEUP");
             SystemClock.sleep(500);
         }

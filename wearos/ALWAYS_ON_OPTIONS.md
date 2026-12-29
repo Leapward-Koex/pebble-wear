@@ -1,53 +1,54 @@
-# Pebble ambient display — 0.9-dev
+# Always-on display in Pebble Full
 
-Pebble hides its setup and permission explanations while the display is asleep
-and restores them when the display becomes interactive.
-On wake and at Wear OS minute ticks while visible, the Android app asks the
-guest to refresh its clock. The watch face updates without button or touch input.
+On the phone, open **Settings → Watch behavior → Always-on display → Display mode**.
+The selected watch stores its own preferences. Install the matching watch APK to
+enable these controls. The watch uses Minimal until you choose a different mode.
 
-Ambient always retains the actual Pebble image. The standalone Android clock and
-its settings/fallbacks have been removed. The shipped 0.6 APK remains unchanged;
-these changes require the matching 0.7 build.
+| Mode | While the screen is dim | Firmware work for the display |
+| --- | --- | --- |
+| Minimal | A dim clock on black, with an optional date and battery percentage | Android draws the clock without requesting Pebble frames |
+| Pebble | The full Pebble image, dimmed and shifted | Requests a fresh image on ambient entry and each minute |
+| Off | A black screen | No clock updates or Pebble frame requests |
 
-On entering ambient and on the system's next minute update, the UI coalesces one
-capture request per wall-clock minute. A bounded wake lease resumes firmware and
-queues current-time/data handling. A tokenized fence follows tick delivery into
-the app's event queue. Frame delivery is capped at 10 fps during capture, with a
-short settling window after the fence/new frames; completion releases the wake
-lease early. A 600 ms timeout remains if the guest stalls or cannot acknowledge.
-These are completed framebuffer images, not a guarantee that an arbitrary app
-finishes all asynchronous work before the budget expires.
+Minimal follows the watch's locale, time zone and 12/24-hour setting. The date
+starts on and the watch battery percentage starts off. When enabled, the battery
+reading comes from Android. If the reading is unavailable, the clock omits it.
+The clock updates on system minute events and moves slightly to reduce burn-in.
+It uses white text without antialiasing on low-bit displays.
 
-Between captures, frame delivery is disabled and the guest normally parks. The
-optional continuous session keeps guest timers executing. Raw sensors and audio
-stay governed by visibility. Interaction restores the selected frame budget.
-Normal ambient preserves dim colors and lowers window brightness. Devices declaring
-low-bit ambient receive a cached ordered black/white rendering; image placement
-shifts to reduce burn-in. No decorative animation timer runs in the Android UI.
+Wear OS controls screen power and wrist wake. Enable Always On Display and
+Raise wrist to wake on the watch to use both. Off blanks Pebble Full's ambient
+view and leaves those system settings unchanged. When Pebble Full becomes
+interactive, it restores the fullscreen Pebble display and the chosen frame rate.
+If you use Pebble Full as Home, its existing 60-second idle timer also uses the
+selected ambient mode while waiting for the system timeout.
 
-Completed images are cached atomically on the IO executor at most once per five
-minutes, rather than for each interactive frame. The saved image can be restored
-after the UI process restarts; malformed/oversized images are ignored. Native
-engine restarts also retain the UI's last completed in-memory image. A saved image
-is not proof of current time: it may be stale until a successful refresh.
+## Power and background activity
 
-Battery saver retains Pebble's appearance and the low display budget. Severe
-thermal state suppresses capture and holds the last image; it does not substitute
-an unrelated clock. Slow, stalled or asynchronous apps can also leave an old
-frame. Accurate arbitrary-app time cannot be promised when rendering is blocked.
+Minimal and Off can start in ambient mode without booting the emulator. Leaving
+the interactive display can still trigger the usual one-time return to the
+watch face. Alarm delivery, phone messages and background workers retain their
+own execution windows. Leave **Keep apps running with screen off** disabled if
+you want the emulator to sleep between events. Enabling that option keeps an
+ongoing session running independently of the display mode.
 
-The watch uses display state and the Wear OS always-on setting where exposed.
-The display-off state draws no Pebble frames and generates no snapshot requests.
-When installed as Home, Pebble also goes idle after 60 seconds while awaiting the
-system timeout.
+In Pebble mode the watch requests at most one capture per minute during an
+ambient session. The guest processes its clock and timers, then acknowledges the
+frame request. Frame delivery is capped at 10 fps during a capture. The watch
+ends the capture after the image settles or after a 600 ms timeout. When the
+device is too hot, the last available image stays on screen. A delayed app may
+leave the image out of date. Switching to Minimal or Off cancels any pending
+ambient capture.
 
-On Wear OS 5 or newer, an optional continuous session registers an Ongoing Activity to
-keep that display visible past the return-to-watch-face timeout. This works with
-notification access and uses the same dim Pebble snapshots. Home still returns to
-the system watch face, where the session indicator can reopen Pebble in one tap.
-Pause ends the Ongoing Activity. Wear OS controls display power and wrist wake.
-Guest timers continue in ambient during the continuous session, with occasional
-framebuffer snapshots on screen.
-See SESSION_EXECUTION.md for the execution policy and Doze exemption.
+## Checking a build on a watch
 
-Reference: https://developer.android.com/training/wearables/always-on
+1. Start Pebble Full, choose the face you want and turn on system AOD.
+2. In Minimal, lower your wrist for several minutes. Check the time and change
+   the date and battery switches from the phone. Raise your wrist and check
+   the full face and controls.
+3. Switch to Pebble while the screen is dim. Confirm that the face appears
+   and updates. Switch to Off and check that the display goes black.
+4. With a connected watch, inspect `adb shell dumpsys activity top` while the
+   activity is visible. Look for the `aod` mode and `ambientCaptures` counter.
+   The counter should remain flat in Minimal and Off. Repeat the same test in
+   Pebble mode to confirm captures still work.

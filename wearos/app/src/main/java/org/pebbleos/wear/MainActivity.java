@@ -37,6 +37,7 @@ import android.widget.Toast;
 import androidx.fragment.app.FragmentActivity;
 import androidx.activity.OnBackPressedCallback;
 import androidx.wear.ambient.AmbientModeSupport;
+import org.pebbleos.bridge.WatchOptions;
 import org.pebbleos.bridge.ui.Ui;
 import java.io.IOException;
 import java.io.FileDescriptor;
@@ -48,6 +49,8 @@ public final class MainActivity extends FragmentActivity
     private PebbleView view;
     private enum Screen { INTERACTIVE, AMBIENT, HIDDEN }
     private Screen screen;
+    private SharedPreferences runtimeOptions;
+    private boolean firmwareRequested, ticksRegistered;
     private boolean wearAmbient, homeApp, guideShowing, guidePresented, idleWatchfaceRequested, idleOnAwakeDisplay;
     private int backKeyDown = KeyEvent.KEYCODE_UNKNOWN;
     private boolean backKeyHeld;
@@ -72,7 +75,28 @@ public final class MainActivity extends FragmentActivity
         }
     };
     private void refreshAmbient() {
-        if (screen == Screen.AMBIENT && !RuntimeBridge.INSTANCE.returningToWatchface()) view.refreshAmbient();
+        if (screen == Screen.AMBIENT && view != null &&
+                (!view.faceAmbient() || !RuntimeBridge.INSTANCE.returningToWatchface())) {
+            view.refreshAmbient();
+        }
+    }
+    private final SharedPreferences.OnSharedPreferenceChangeListener ambientChanges = (preferences, key) -> {
+        if (key == null || WatchOptions.AOD_MODE.equals(key) || WatchOptions.AOD_DATE.equals(key)
+                || WatchOptions.AOD_BATTERY.equals(key)) {
+            applyAmbientOptions();
+        }
+    };
+    private void applyAmbientOptions() {
+        if (view == null) {
+            return;
+        }
+        String previous = view.ambientMode();
+        view.ambientOptions(runtimeOptions.getString(WatchOptions.AOD_MODE, WatchOptions.DEFAULT_AOD_MODE),
+                runtimeOptions.getBoolean(WatchOptions.AOD_DATE, WatchOptions.DEFAULT_AOD_DATE),
+                runtimeOptions.getBoolean(WatchOptions.AOD_BATTERY, WatchOptions.DEFAULT_AOD_BATTERY));
+        if (screen == Screen.AMBIENT && !previous.equals(view.ambientMode())) {
+            updateSurface();
+        }
     }
     private final DisplayManager.DisplayListener displayChanges = new DisplayManager.DisplayListener() {
         @Override public void onDisplayAdded(int id) {}
@@ -92,8 +116,14 @@ public final class MainActivity extends FragmentActivity
     };
     private final BroadcastReceiver visibleTicks = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            if (screen == Screen.INTERACTIVE) RuntimeBridge.INSTANCE.refreshInteractiveClock();
-            else refreshAmbient();
+            if (screen == Screen.INTERACTIVE) {
+                RuntimeBridge.INSTANCE.refreshInteractiveClock();
+            } else if (view != null) {
+                if (!Intent.ACTION_TIME_TICK.equals(intent.getAction())) {
+                    view.clockChanged();
+                }
+                refreshAmbient();
+            }
         }
     };
     private final ContentObserver alwaysOnChanges = new ContentObserver(displayHandler) {
@@ -108,7 +138,8 @@ public final class MainActivity extends FragmentActivity
         writer.println(prefix + "Pebble firmware parked: " + RuntimeBridge.INSTANCE.nativeIsParked());
         writer.println(prefix + "Pebble hardware: " + RuntimeBridge.INSTANCE.diagnostics());
         writer.println(prefix + "Pebble ambient: " + (screen == Screen.AMBIENT) + ", resumed: " + resumed
-                + ", screen: " + screen + ", home: " + homeApp);
+                + ", screen: " + screen + ", home: " + homeApp
+                + ", aod: " + (view == null ? "unavailable" : view.ambientMode()));
     }
 
     @Override public void onCreate(Bundle state) {
@@ -131,18 +162,34 @@ public final class MainActivity extends FragmentActivity
             }
         });
         getWindow().getDecorView().setSystemUiVisibility(5894);
+        runtimeOptions = getSharedPreferences(RuntimeService.PREFS, MODE_PRIVATE);
+        view = new PebbleView(this, () -> startActivity(new Intent(this, WearAppsActivity.class)));
+        view.hidden(true);
+        view.setOnClickListener(ignored -> {
+            if (RuntimeBridge.INSTANCE.recoveryBlocked()) {
+                showAccess();
+            }
+        });
+        setContentView(view);
+    }
+
+    private boolean startFirmware() {
+        if (firmwareRequested) {
+            return true;
+        }
         try {
             RuntimeBridge.INSTANCE.start(this);
-            view = new PebbleView(this, () -> startActivity(new Intent(this, WearAppsActivity.class)));
-            view.setOnClickListener(v -> { if (RuntimeBridge.INSTANCE.recoveryBlocked()) showAccess(); });
-            setContentView(view);
-        } catch (IOException e) {
-            Log.e("PebbleRuntime", "Firmware resource installation failed", e);
+            firmwareRequested = true;
+            return true;
+        } catch (IOException error) {
+            Log.e("PebbleRuntime", "Firmware resource installation failed", error);
+            view = null;
             TextView message = new TextView(this);
             message.setText(R.string.start_failed);
             message.setGravity(17);
             message.setOnClickListener(v -> showAccess());
             setContentView(message);
+            return false;
         }
     }
 
@@ -302,6 +349,8 @@ public final class MainActivity extends FragmentActivity
         idleOnAwakeDisplay = false;
         homeApp = getSystemService(RoleManager.class).isRoleHeld(RoleManager.ROLE_HOME);
         WatchPermissions.state(this).registerOnSharedPreferenceChangeListener(permissionChanges);
+        runtimeOptions.registerOnSharedPreferenceChangeListener(ambientChanges);
+        applyAmbientOptions();
         boolean keepRunning = view != null && GuestSessionService.keepRunning(this);
         if (RuntimeService.enabled(this) || keepRunning) WatchPermissions.queue(this, WatchPermissions.NOTIFICATIONS);
         postPermissionPrompt();
@@ -312,6 +361,7 @@ public final class MainActivity extends FragmentActivity
     @Override protected void onPause() {
         resumed = false;
         WatchPermissions.state(this).unregisterOnSharedPreferenceChangeListener(permissionChanges);
+        runtimeOptions.unregisterOnSharedPreferenceChangeListener(ambientChanges);
         syncDisplay();
         super.onPause();
     }
@@ -321,7 +371,9 @@ public final class MainActivity extends FragmentActivity
         displayHandler.removeCallbacksAndMessages(null);
         displays.unregisterDisplayListener(displayChanges);
         unregisterReceiver(screenChanges);
-        if (isVisibleScreen(screen)) unregisterReceiver(visibleTicks);
+        if (ticksRegistered) {
+            unregisterReceiver(visibleTicks);
+        }
         getContentResolver().unregisterContentObserver(alwaysOnChanges);
         super.onDestroy();
     }
@@ -371,12 +423,10 @@ public final class MainActivity extends FragmentActivity
                 && (idleOnAwakeDisplay || wearAmbient || displayState == Display.STATE_DOZE || displayState == Display.STATE_DOZE_SUSPEND);
         Screen next = drawAmbient ? Screen.AMBIENT
                 : resumed && !displayAsleep && !idleOnAwakeDisplay ? Screen.INTERACTIVE : Screen.HIDDEN;
-        if (displayAsleep && dailyMode() && (resumed || screen == Screen.INTERACTIVE || screen == Screen.AMBIENT)) {
+        if (displayAsleep && dailyMode() && screen == Screen.INTERACTIVE) {
             requestIdleWatchface();
         }
         if (next == screen) return;
-        if (isVisibleScreen(screen) && !isVisibleScreen(next)) unregisterReceiver(visibleTicks);
-        if (!isVisibleScreen(screen) && isVisibleScreen(next)) registerReceiver(visibleTicks, new IntentFilter(Intent.ACTION_TIME_TICK));
         screen = next;
         RuntimeBridge bridge = RuntimeBridge.INSTANCE;
         if (next != Screen.INTERACTIVE) {
@@ -391,20 +441,42 @@ public final class MainActivity extends FragmentActivity
         }
         view.hidden(next == Screen.HIDDEN);
         view.ambient(next == Screen.AMBIENT);
-        bridge.listen(next == Screen.HIDDEN ? null : () -> {
-            view.newFrame();
-            refreshAmbient();
-        });
-        bridge.active(next == Screen.INTERACTIVE);
+        updateSurface();
         WindowManager.LayoutParams window = getWindow().getAttributes();
         window.screenBrightness = next == Screen.AMBIENT ? 0.05f : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
         getWindow().setAttributes(window);
-        refreshAmbient();
         restartIdleTimer();
     }
 
-    private static boolean isVisibleScreen(Screen state) {
-        return state == Screen.INTERACTIVE || state == Screen.AMBIENT;
+    private void updateSurface() {
+        boolean interactive = screen == Screen.INTERACTIVE;
+        boolean ambient = screen == Screen.AMBIENT;
+        boolean needsFirmware = interactive || (ambient && view.faceAmbient());
+        if (needsFirmware && !startFirmware()) {
+            return;
+        }
+        boolean needsTicks = interactive || (ambient && !view.ambientOff());
+        if (ticksRegistered != needsTicks) {
+            if (needsTicks) {
+                IntentFilter filter = new IntentFilter(Intent.ACTION_TIME_TICK);
+                filter.addAction(Intent.ACTION_TIME_CHANGED);
+                filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+                filter.addAction(Intent.ACTION_DATE_CHANGED);
+                registerReceiver(visibleTicks, filter);
+            } else {
+                unregisterReceiver(visibleTicks);
+            }
+            ticksRegistered = needsTicks;
+        }
+        if (firmwareRequested) {
+            RuntimeBridge bridge = RuntimeBridge.INSTANCE;
+            bridge.listen(needsFirmware ? () -> {
+                view.newFrame();
+                refreshAmbient();
+            } : null);
+            bridge.active(interactive);
+        }
+        refreshAmbient();
     }
 
     private boolean alwaysOnAllowed(boolean fallback) {
@@ -442,6 +514,10 @@ public final class MainActivity extends FragmentActivity
             boolean alarm = intent.getBooleanExtra("alarm", false);
             setShowWhenLocked(alarm);
             setTurnScreenOn(alarm);
+            if (alarm || Intent.ACTION_MAIN.equals(intent.getAction())) {
+                idleOnAwakeDisplay = false;
+                syncDisplay();
+            }
         }
     }
 

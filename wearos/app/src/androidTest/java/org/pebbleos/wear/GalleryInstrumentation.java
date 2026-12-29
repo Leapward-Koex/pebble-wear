@@ -1,11 +1,13 @@
 package org.pebbleos.wear;
 
 import android.app.Instrumentation;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.graphics.Bitmap;
 import org.json.JSONObject;
+import org.pebbleos.bridge.WatchOptions;
 import java.io.*;
 import java.nio.file.Files;
 import java.util.concurrent.TimeUnit;
@@ -15,8 +17,13 @@ public final class GalleryInstrumentation extends Instrumentation {
     private MainActivity activity;
     @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); start(); }
     @Override public void onStart() {
+        var context = getTargetContext();
+        var preferences = context.getSharedPreferences(RuntimeService.PREFS, Context.MODE_PRIVATE);
+        String previousAmbientMode = preferences.getString(WatchOptions.AOD_MODE, null);
+        boolean changedAmbientMode = false;
+        Bundle outcome = new Bundle();
+        int resultCode = 0;
         try {
-            var context=getTargetContext();
             activity=(MainActivity)startActivitySync(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             File command=new File(context.getFilesDir(),"gallery-command.json");command.delete();
             File result=new File(context.getFilesDir(),"gallery-result.json");
@@ -44,7 +51,9 @@ public final class GalleryInstrumentation extends Instrumentation {
                         if(!RuntimeBridge.INSTANCE.installAsync(bytes).get(30,TimeUnit.SECONDS))throw new IOException("Install failed");
                         SystemClock.sleep(1200);
                     } else if(action.equals("ambientMode")) {
-                        context.getSharedPreferences("runtime",0).edit().putBoolean("faceAmbient",request.getBoolean("snapshot")).commit();
+                        String mode = request.getBoolean("snapshot") ? WatchOptions.AOD_PEBBLE : WatchOptions.AOD_MINIMAL;
+                        preferences.edit().putString(WatchOptions.AOD_MODE, mode).commit();
+                        changedAmbientMode = true;
                     } else if(action.equals("restart")) {
                         RuntimeBridge.INSTANCE.retry();SystemClock.sleep(80);
                     } else if(action.equals("stopWorker")) {
@@ -61,7 +70,14 @@ public final class GalleryInstrumentation extends Instrumentation {
                 } catch(Exception error) { reply.put("ok",false).put("error",error.toString()); }
                 Files.write(result.toPath(),reply.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
-            finish(0,new Bundle());
-        } catch(Exception error) { Bundle result=new Bundle();result.putString("error",error.toString());finish(1,result); }
+        } catch (Exception error) {
+            resultCode = 1;
+            outcome.putString("error", error.toString());
+        } finally {
+            if (changedAmbientMode) {
+                preferences.edit().putString(WatchOptions.AOD_MODE, previousAmbientMode).commit();
+            }
+        }
+        finish(resultCode, outcome);
     }
 }

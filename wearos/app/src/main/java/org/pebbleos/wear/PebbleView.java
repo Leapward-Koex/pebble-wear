@@ -8,12 +8,17 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.view.MotionEvent;
 import android.view.View;
+import org.pebbleos.bridge.WatchOptions;
 
 final class PebbleView extends View {
     private final Bitmap frame = Bitmap.createBitmap(260, 260, Bitmap.Config.ARGB_8888);
     private final Paint paint = new Paint();
     private final RectF display = new RectF();
     private boolean ambient;
+    private final AmbientClock clock;
+    private String ambientMode = WatchOptions.DEFAULT_AOD_MODE;
+    private boolean showDate = WatchOptions.DEFAULT_AOD_DATE;
+    private boolean showBattery = WatchOptions.DEFAULT_AOD_BATTERY;
     private boolean hidden;
     private boolean lowBit;
     void lowBit(boolean value) {
@@ -73,11 +78,39 @@ final class PebbleView extends View {
     private long ambientPlacementMinute = Long.MIN_VALUE;
     PebbleView(Context context, Runnable openWearApps) {
         super(context);
+        clock = new AmbientClock(context);
         this.openWearApps = openWearApps;
         setFocusable(true);
     }
 
-    boolean faceAmbient() { return true; }
+    boolean faceAmbient() { return WatchOptions.AOD_PEBBLE.equals(ambientMode); }
+    boolean ambientOff() { return WatchOptions.AOD_OFF.equals(ambientMode); }
+    String ambientMode() { return ambientMode; }
+
+    void ambientOptions(String mode, boolean date, boolean battery) {
+        String selected = WatchOptions.validAodMode(mode) ? mode : WatchOptions.DEFAULT_AOD_MODE;
+        if (!ambientMode.equals(selected)) {
+            if (ambient && faceAmbient()) {
+                RuntimeBridge.INSTANCE.cancelAmbient();
+            }
+            ambientMode = selected;
+            ambientMinute = Long.MIN_VALUE;
+            ambientPlacementMinute = Long.MIN_VALUE;
+        }
+        showDate = date;
+        showBattery = battery;
+        clock.reset();
+        if (ambient) {
+            invalidate();
+        }
+    }
+
+    void clockChanged() {
+        clock.reset();
+        if (ambient && !faceAmbient() && !ambientOff()) {
+            invalidate();
+        }
+    }
     void hidden(boolean value) {
         hidden = value;
         if (value) {
@@ -94,28 +127,41 @@ final class PebbleView extends View {
         }
     }
     void ambient(boolean value) {
+        if (ambient && !value && faceAmbient()) {
+            RuntimeBridge.INSTANCE.cancelAmbient();
+        }
         ambient = value;
         if (value) {
             resetControls();
+            clock.reset();
+        } else {
+            ambientMinute = Long.MIN_VALUE;
         }
-        if(!value) { ambientMinute=Long.MIN_VALUE;RuntimeBridge.INSTANCE.cancelAmbient(); }
         invalidate();
     }
     void refreshAmbient() {
-        if(!ambient)return;
-        long minute=Math.floorDiv(System.currentTimeMillis(),60000);
+        if (!ambient || hidden || ambientOff()) {
+            return;
+        }
+        long minute = Math.floorDiv(System.currentTimeMillis(), 60000L);
         if (minute != ambientPlacementMinute) {
             ambientPlacementMinute = minute;
             invalidate();
         }
-        if (minute != ambientMinute && RuntimeBridge.INSTANCE.captureAmbient()) {
+        if (faceAmbient() && minute != ambientMinute && RuntimeBridge.INSTANCE.captureAmbient()) {
             ambientMinute = minute;
         }
     }
 
     @Override protected void onDraw(Canvas canvas) {
         canvas.drawColor(Color.BLACK);
-        if (hidden) return;
+        if (hidden || (ambient && ambientOff())) {
+            return;
+        }
+        if (ambient && !faceAmbient()) {
+            clock.draw(canvas, getWidth(), getHeight(), lowBit, showDate, showBattery);
+            return;
+        }
         paint.setColor(Color.WHITE);
         paint.setTextAlign(Paint.Align.CENTER);
         if (!ambient && !RuntimeBridge.INSTANCE.nativeReady()) {

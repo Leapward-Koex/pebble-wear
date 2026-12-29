@@ -33,7 +33,8 @@ public final class WatchLink extends WearableListenerService {
     static DataMap applyOptions(android.content.Context context, DataMap request) throws IOException {
         var prefs = context.getSharedPreferences(RuntimeService.PREFS, MODE_PRIVATE);
         var runtime = RuntimeBridge.INSTANCE;
-        switch (request.getString(WatchOptions.COMMAND, "")) {
+        String command = request.getString(WatchOptions.COMMAND, "");
+        switch (command) {
             case "read" -> { }
             case WatchOptions.CONNECTION -> {
                 boolean enabled = request.getBoolean(WatchOptions.CONNECTION);
@@ -46,6 +47,19 @@ public final class WatchLink extends WearableListenerService {
                 if (!WatchOptions.validDisplay(mode)) throw new IllegalArgumentException("Unknown display mode");
                 prefs.edit().putString(WatchOptions.DISPLAY, mode).apply();
                 if (runtime.started()) runtime.renderPolicyChanged();
+            }
+            case WatchOptions.AOD_MODE -> {
+                String mode = request.getString(command);
+                if (!WatchOptions.validAodMode(mode)) {
+                    throw new IllegalArgumentException("Unknown always-on display mode");
+                }
+                prefs.edit().putString(command, mode).apply();
+            }
+            case WatchOptions.AOD_DATE, WatchOptions.AOD_BATTERY -> {
+                if (!(request.get(command) instanceof Boolean enabled)) {
+                    throw new IllegalArgumentException("Expected an always-on display toggle");
+                }
+                prefs.edit().putBoolean(command, enabled).apply();
             }
             case WatchOptions.KEEP_RUNNING -> {
                 boolean keep = request.getBoolean(WatchOptions.KEEP_RUNNING);
@@ -66,6 +80,9 @@ public final class WatchLink extends WearableListenerService {
         }
         DataMap reply = new DataMap();
         reply.putString(WatchOptions.DISPLAY, prefs.getString(WatchOptions.DISPLAY, RenderPolicy.DEFAULT_MODE));
+        reply.putString(WatchOptions.AOD_MODE, prefs.getString(WatchOptions.AOD_MODE, WatchOptions.DEFAULT_AOD_MODE));
+        reply.putBoolean(WatchOptions.AOD_DATE, prefs.getBoolean(WatchOptions.AOD_DATE, WatchOptions.DEFAULT_AOD_DATE));
+        reply.putBoolean(WatchOptions.AOD_BATTERY, prefs.getBoolean(WatchOptions.AOD_BATTERY, WatchOptions.DEFAULT_AOD_BATTERY));
         reply.putBoolean(WatchOptions.KEEP_RUNNING, GuestSessionService.keepRunning(context));
         reply.putBoolean(WatchOptions.CONNECTION, RuntimeService.enabled(context));
         return reply;

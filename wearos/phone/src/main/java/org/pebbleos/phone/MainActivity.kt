@@ -421,7 +421,7 @@ class MainActivity : FragmentActivity() {
             val relay = prefs.getBoolean("relay", false)
             add(body, toggle(this, "Phone connection", if (relay) "On" else "Off", relay) { setPhoneConnection(!relay) }, 8)
         }
-        row("Watch behavior", "Display smoothness and what runs with the screen off.") { navigate("Watch") }
+        row("Watch behavior", "Always-on display, smoothness and background activity.") { navigate("Watch") }
         section("Help")
         if (watchName != null) row("Pebble connection setup", "Review the steps for linking the official Pebble app.") { navigate("Setup") }
         if (prefs.getBoolean("pebbleAdded", false)) {
@@ -458,6 +458,7 @@ class MainActivity : FragmentActivity() {
                 putBoolean(WatchOptions.KEEP_RUNNING, !keepRunning)
             }
         }, 8)
+        alwaysOnSettings(options)
         section("Session & recovery")
         row("Pause Pebble session", "Resume by opening Pebble on the watch.") { updateWatch("pause", "Session paused. Open Pebble on the watch to resume.") }
         row("Stop background app", "End the current Pebble background worker.") { updateWatch("stopWorker", "Background app stop requested.") }
@@ -465,6 +466,40 @@ class MainActivity : FragmentActivity() {
             confirmWatchAction("Restart Pebble safely?", "Pebble opens at its home screen. The last app and background worker won’t reopen.", "restart", "Restart requested.")
         }
         row("Watch permissions", "Review sensor, notification, and alarm access on the watch.", ::reviewWatchPermissions)
+    }
+
+    private fun alwaysOnSettings(options: DataMap) {
+        section("Always-on display")
+        if (!options.containsKey(WatchOptions.AOD_MODE)) {
+            copy("Update Pebble Full on your watch to change its always-on display.")
+            return
+        }
+        copy("To use Minimal or Pebble, turn on Always On Display in your watch’s system settings.")
+        val modes = arrayOf(WatchOptions.AOD_MINIMAL, WatchOptions.AOD_PEBBLE, WatchOptions.AOD_OFF)
+        val labels = arrayOf("Minimal · Simple clock (default)", "Pebble · Dimmed watch face", "Off · Blank screen")
+        val mode = options.getString(WatchOptions.AOD_MODE, WatchOptions.DEFAULT_AOD_MODE)
+        val selected = modes.indexOf(mode).coerceAtLeast(0)
+        row("Display mode", labels[selected]) {
+            AlertDialog.Builder(this).setTitle("Always-on display")
+                .setSingleChoiceItems(labels, selected) { dialog, checked ->
+                    dialog.dismiss()
+                    if (checked != selected) {
+                        updateWatch(WatchOptions.AOD_MODE, "Always-on display saved.") {
+                            putString(WatchOptions.AOD_MODE, modes[checked])
+                        }
+                    }
+                }.setNegativeButton("Cancel", null).show()
+        }
+        if (modes[selected] == WatchOptions.AOD_MINIMAL) {
+            fun toggleDetail(label: String, key: String, defaultValue: Boolean) {
+                val enabled = options.getBoolean(key, defaultValue)
+                add(body, toggle(this, label, "", enabled) {
+                    updateWatch(key, "Always-on display saved.") { putBoolean(key, !enabled) }
+                }, 8)
+            }
+            toggleDetail("Show date", WatchOptions.AOD_DATE, WatchOptions.DEFAULT_AOD_DATE)
+            toggleDetail("Show watch battery percentage", WatchOptions.AOD_BATTERY, WatchOptions.DEFAULT_AOD_BATTERY)
+        }
     }
 
     private fun reviewWatchPermissions() {
