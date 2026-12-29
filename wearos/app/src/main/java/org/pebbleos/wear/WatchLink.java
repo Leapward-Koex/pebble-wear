@@ -13,6 +13,8 @@ import java.util.concurrent.*;
 
 /** Data Layer does Bluetooth/Wi-Fi reconnection; a protocol frame grants a short wake lease. */
 public final class WatchLink extends WearableListenerService {
+    // A parked copy of the original watch app still owns its emulator socket.
+    static final int FIRMWARE_PORT = BuildConfig.FULL_EMULATION ? 12345 : Wire.PORT;
     private static final ExecutorService io = Executors.newCachedThreadPool();
     private static final ExecutorService options = Executors.newSingleThreadExecutor();
     private static final Set<Socket> sockets = ConcurrentHashMap.newKeySet();
@@ -178,7 +180,7 @@ public final class WatchLink extends WearableListenerService {
         try {
             if (!RuntimeService.enabled(this)) return;
             RuntimeBridge runtime = awaitFirmware();
-            try (Socket socket = new Socket(Wire.LOOPBACK_HOST, Wire.PORT);
+            try (Socket socket = new Socket(Wire.LOOPBACK_HOST, FIRMWARE_PORT);
                  InputStream incoming = Tasks.await(client.getInputStream(channel), 10, TimeUnit.SECONDS);
                  OutputStream outgoing = Tasks.await(client.getOutputStream(channel), 10, TimeUnit.SECONDS)) {
                 sockets.add(socket); socket.setTcpNoDelay(true);

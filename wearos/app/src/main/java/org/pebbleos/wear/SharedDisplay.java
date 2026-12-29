@@ -7,6 +7,7 @@ import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
+import java.util.Arrays;
 
 /** Reads the raw guest pixels from QEMU without a display socket or VNC worker. */
 final class SharedDisplay implements GuestDisplay {
@@ -18,6 +19,8 @@ final class SharedDisplay implements GuestDisplay {
     private static final int MAPPING_BYTES = 16 + SIDE * SIDE;
     private final ByteBuffer mapped;
     private final ByteBuffer scratch = ByteBuffer.allocateDirect(MAPPING_BYTES);
+    private byte[] previousFrame = new byte[MAPPING_BYTES - Integer.BYTES];
+    private byte[] currentFrame = new byte[MAPPING_BYTES - Integer.BYTES];
     private final ByteBuffer pixels = ByteBuffer.allocateDirect(SIDE * SIDE * 4);
     private final ByteBuffer edges = ByteBuffer.allocateDirect(SIDE * 4).order(ByteOrder.nativeOrder());
     private int sequence;
@@ -39,10 +42,21 @@ final class SharedDisplay implements GuestDisplay {
 
     @Override public synchronized boolean update() {
         int next = readFrame(mapped, scratch, pixels, edges, sequence);
-        if ((next & 1) != 0) return false;
+        if ((next & 1) != 0) {
+            return false;
+        }
         if (next != sequence) {
             sequence = next;
-            generation++;
+            // Skip only the sequence in the stable JNI snapshot. Brightness, RGB and shake affect rendering.
+            scratch.position(Integer.BYTES);
+            scratch.get(currentFrame);
+            scratch.rewind();
+            if (generation == 0 || !Arrays.equals(previousFrame, currentFrame)) {
+                byte[] reusable = previousFrame;
+                previousFrame = currentFrame;
+                currentFrame = reusable;
+                generation++;
+            }
         }
         return true;
     }

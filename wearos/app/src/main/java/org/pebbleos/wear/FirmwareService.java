@@ -61,7 +61,20 @@ public final class FirmwareService extends Service implements NativeEngine.Event
         }
         @Override public void refresh(int token) { engine.nativeRefresh(token); }
         @Override public void active(boolean value) { engine.nativeSetActive(value); }
-        @Override public void frames(boolean value) { main.post(() -> { wanted = value; engine.framesWanted(value); if (wanted) { dirty = true; publish(); } }); }
+        @Override public void activateAndRefresh(int token) { engine.activateAndRefresh(token); }
+        @Override public void frames(boolean value) {
+            main.post(() -> {
+                if (wanted == value) {
+                    return;
+                }
+                wanted = value;
+                engine.framesWanted(value);
+                if (wanted) {
+                    dirty = true;
+                    publish();
+                }
+            });
+        }
         @Override public void frameInterval(int milliseconds) { main.post(() -> {
             frameInterval=Math.max(RenderPolicy.MIN_INTERVAL_MS,Math.min(1000,milliseconds)); engine.frameInterval(frameInterval);
         }); }

@@ -6,6 +6,7 @@ interface IFirmware {
     oneway void attach(in SharedMemory memory, IFirmwareEvents events);
     oneway void refresh(int token);
     oneway void active(boolean enabled);
+    oneway void activateAndRefresh(int token);
     oneway void frames(boolean enabled);
     oneway void frameInterval(int milliseconds);
     oneway void acknowledge(long generation);

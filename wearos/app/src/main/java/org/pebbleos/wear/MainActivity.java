@@ -396,7 +396,6 @@ public final class MainActivity extends FragmentActivity
             refreshAmbient();
         });
         bridge.active(next == Screen.INTERACTIVE);
-        if (next == Screen.INTERACTIVE) bridge.refreshInteractiveClock();
         WindowManager.LayoutParams window = getWindow().getAttributes();
         window.screenBrightness = next == Screen.AMBIENT ? 0.05f : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
         getWindow().setAttributes(window);

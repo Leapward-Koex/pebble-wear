@@ -11,6 +11,30 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public final class HealthStoreTest {
+    @Test public void passiveBatchKeepsNewestSamplesAndAcceptsCorrections() {
+        var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String database = "passive-batch-test.db";
+        context.deleteDatabase(database);
+        try (HealthStore store = new HealthStore(context, database)) {
+            Instant minute = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MINUTES).minusSeconds(60);
+            Instant sample = minute.plusSeconds(15);
+            store.writeBatch(batch -> {
+                batch.putHeartMinute(64, sample);
+                batch.putHeartMinute(64, sample);
+                batch.putHeartMinute(70, sample);
+                batch.putHeartMinute(82, minute);
+                batch.put(0, 20, sample, "health-connect:phone");
+                batch.put(0, 14, minute, "health-services");
+                batch.put(0, 15, minute, "health-services");
+            });
+            assertArrayEquals(new long[]{minute.getEpochSecond(), 70}, store.heartSnapshot());
+            int day = minute.atZone(ZoneId.systemDefault()).toLocalDate().equals(LocalDate.now()) ? 0 : 1;
+            assertEquals(15, store.snapshot()[0][day * HealthStore.METRICS]);
+        } finally {
+            context.deleteDatabase(database);
+        }
+    }
+
     @Test public void phoneCorrectionsReplaceSleepWithoutOverwritingSteps() {
         var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         String database = "phone-health-test.db"; context.deleteDatabase(database);

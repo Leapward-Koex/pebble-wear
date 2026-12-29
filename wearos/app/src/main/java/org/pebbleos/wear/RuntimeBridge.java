@@ -32,6 +32,7 @@ final class RuntimeBridge {
     private HardwareBroker hardware;
     private Vibrator vibrator;
     private PowerManager.WakeLock wake;
+    private long scheduledExpiry, wakeThrough;
     private Runnable frameListener;
     private ServiceConnection connection;
     private boolean requested, uiActive, bound, blocked;
@@ -53,6 +54,8 @@ final class RuntimeBridge {
     private final Runnable timeoutIdleWatchface = () -> finishIdleWatchface(false, true);
     private EventLease ambientLease;
     private int ambientToken;
+    private boolean ambientFenceSeen;
+    private long savedAmbientGeneration;
     private long ambientStarted, ambientBaseline, ambientCompleted, ambientCaptures, lastAmbientMs;
     private AmbientFrameStore ambientStore;
     private final Runnable finishAmbient=this::finishAmbient;
@@ -65,9 +68,12 @@ final class RuntimeBridge {
         if(completed) {
             ambientCompleted++;
             long now = SystemClock.elapsedRealtime();
-            if (ambientStore.reserveSave(now)) {
+            if (generation != savedAmbientGeneration && ambientStore.reserveSave(now)) {
                 Bitmap image;
-                synchronized (frameLock) { image = cached.copy(Bitmap.Config.ARGB_8888, false); }
+                synchronized (frameLock) {
+                    image = cached.copy(Bitmap.Config.ARGB_8888, false);
+                    savedAmbientGeneration = generation;
+                }
                 io.execute(() -> ambientStore.save(image));
             }
         }
@@ -84,18 +90,22 @@ final class RuntimeBridge {
         ambientCaptures++;
         ambientStarted = SystemClock.elapsedRealtime();
         ambientBaseline = generation;
-        ambientLease = scopedLease(600);
+        ambientFenceSeen = false;
+        if (ambientToken == Integer.MAX_VALUE) {
+            ambientToken = 0;
+        }
+        command(service -> service.frameInterval(100));
+        ambientLease = scopedLease(600, ++ambientToken);
         updateFrames();
-        int token = ++ambientToken;
-        command(service -> { service.frameInterval(100); service.refresh(token); });
         main.postDelayed(timeoutAmbient,600);
         return true;
     }
     private void ambientFrame() {
-        if(ambientLease==null || generation==ambientBaseline)return;
+        if (ambientLease == null || !ambientFenceSeen || generation == ambientBaseline) {
+            return;
+        }
         main.removeCallbacks(finishAmbient);
-        long delay=Math.max(40,120-(SystemClock.elapsedRealtime()-ambientStarted));
-        main.postDelayed(finishAmbient,delay);
+        main.postDelayed(finishAmbient, 40);
     }
     private volatile long backgroundDeadline;
     private int backgroundJobs;
@@ -107,13 +117,25 @@ final class RuntimeBridge {
         return ()->onMain(()-> { lease.close(); backgroundJobs--; refreshBackground(); });
     }
     EventLease scopedLease(long milliseconds) {
-        Object token=new Object();
-        onMain(()-> { scopedLeases.put(token,SystemClock.elapsedRealtime()+Math.max(1,Math.min(30000,milliseconds))); updatePower(); });
-        return ()->onMain(()-> { scopedLeases.remove(token); updatePower(); });
+        return scopedLease(milliseconds, null);
+    }
+    private EventLease scopedLease(long milliseconds, Integer refreshToken) {
+        Object lease = new Object();
+        onMain(() -> {
+            scopedLeases.put(lease, SystemClock.elapsedRealtime() + Math.max(1, Math.min(30000, milliseconds)));
+            updatePower(refreshToken);
+        });
+        return () -> onMain(() -> {
+            scopedLeases.remove(lease);
+            updatePower();
+        });
     }
     private final java.util.concurrent.atomic.AtomicLong incomingLease = new java.util.concurrent.atomic.AtomicLong();
     private final java.util.concurrent.atomic.AtomicBoolean leasePosted = new java.util.concurrent.atomic.AtomicBoolean();
-    private final Runnable expireLease = this::updatePower;
+    private final Runnable expireLease = () -> {
+        scheduledExpiry = 0;
+        updatePower();
+    };
     private final Runnable reconnect = this::bind;
     interface Command { void run(IFirmware service) throws RemoteException; }
     private void command(Command command) {
@@ -292,10 +314,12 @@ final class RuntimeBridge {
                 if (value == idleWatchfaceToken) finishIdleWatchface(true, false);
                 return;
             }
-            if(kind==29) {
-                if(ambientLease!=null && value==ambientToken) {
+            if (kind == 29) {
+                if (ambientLease != null && value == ambientToken) {
+                    ambientFenceSeen = true;
                     main.removeCallbacks(finishAmbient);
-                    main.postDelayed(finishAmbient,140);
+                    // The guest may draw after its tick callback. Allow another display interval.
+                    main.postDelayed(finishAmbient, generation == ambientBaseline ? 140 : 110);
                 }
                 return;
             }
@@ -350,7 +374,9 @@ final class RuntimeBridge {
             warmResumeStarted = value && ready && parked ? SystemClock.elapsedRealtime() : -1;
         }
         uiActive = value;
-        if (value) updatePower();
+        if (value) {
+            updatePower(ready ? 0 : null);
+        }
         updateFrames();
         if (value) renderPolicyChanged();
         refreshBackground();
@@ -370,22 +396,48 @@ final class RuntimeBridge {
         updatePower();
     }
     private void updatePower() {
+        updatePower(null);
+    }
+    private void updatePower(Integer refreshToken) {
         long now=SystemClock.elapsedRealtime();
         scopedLeases.values().removeIf(until->until<=now);
         long until=Math.max(Math.max(leaseUntil,installUntil),bootUntil);
         for(long deadline:scopedLeases.values()) until=Math.max(until,deadline);
         long remaining=until-now;
         boolean leased = remaining > 0;
-        main.removeCallbacks(expireLease);
         if (leased) {
-            if (wake != null) wake.acquire(remaining+500);
-            main.postDelayed(expireLease,remaining);
-        } else if (wake != null && wake.isHeld()) wake.release();
+            if (wake != null && (!wake.isHeld() || wakeThrough < until + 250 || wakeThrough > until + 1000)) {
+                wake.acquire(remaining + 500);
+                wakeThrough = until + 500;
+            }
+            if (scheduledExpiry == 0 || until < scheduledExpiry || until - scheduledExpiry > 250) {
+                main.removeCallbacks(expireLease);
+                main.postDelayed(expireLease, remaining);
+                scheduledExpiry = until;
+            }
+        } else {
+            if (scheduledExpiry != 0) {
+                main.removeCallbacks(expireLease);
+                scheduledExpiry = 0;
+            }
+            if (wake != null && wake.isHeld()) {
+                wake.release();
+            }
+            wakeThrough = 0;
+        }
         boolean value = uiActive || leased || continuous;
         if (value != desiredActive) {
             desiredActive = value;
-            if (!value && vibrator != null) vibrator.cancel();
-            command(s -> s.active(value));
+            if (!value && vibrator != null) {
+                vibrator.cancel();
+            }
+            if (value && refreshToken != null) {
+                command(service -> service.activateAndRefresh(refreshToken));
+            } else {
+                command(service -> service.active(value));
+            }
+        } else if (value && refreshToken != null) {
+            command(service -> service.refresh(refreshToken));
         }
     }
     void key(int key, boolean down) { command(s -> s.key(key,down)); }
@@ -407,21 +459,45 @@ final class RuntimeBridge {
     }
     private void sendHeartHistory(long[] history) {sendHistory(history,false);}
     private void sendHistory(long[] history,boolean steps) {
+        IFirmware target = remote;
+        if (target == null) {
+            return;
+        }
         io.execute(() -> {
+            synchronized (historyLock) {
+                if (remote != target || history != (steps ? stepHistory : heartHistory)) {
+                    return;
+                }
+            }
             SharedMemory memory = null; ByteBuffer buffer = null;
             try {
                 memory = SharedMemory.create("PebbleHeartHistory",Math.max(8,history.length*8));
                 buffer = memory.mapReadWrite(); buffer.order(java.nio.ByteOrder.LITTLE_ENDIAN).asLongBuffer().put(history);
                 SharedMemory.unmap(buffer); buffer = null;
                 memory.setProtect(android.system.OsConstants.PROT_READ);
-                SharedMemory immutable = memory; command(s -> {if(steps)s.stepHistory(immutable,history.length);else s.heartHistory(immutable,history.length);});
+                SharedMemory immutable = memory;
+                command(service -> {
+                    if (service != target) {
+                        return;
+                    }
+                    if (steps) {
+                        service.stepHistory(immutable, history.length);
+                    } else {
+                        service.heartHistory(immutable, history.length);
+                    }
+                });
             } catch (android.system.ErrnoException ignored) {}
             finally { if (buffer != null) SharedMemory.unmap(buffer); if (memory != null) memory.close(); }
         });
     }
     void nativeSleep(long[] spans) { onMain(() -> { if(java.util.Arrays.equals(sleep,spans))return; sleep = spans == null ? null : spans.clone(); command(s -> s.sleep(sleep)); }); }
     void nativeRestoreSnooze(int id) { onMain(() -> { if (remote == null) pendingSnooze = id; else command(s -> s.restoreSnooze(id)); }); }
-    void nativeCapabilities(int flags) { capabilities = flags; command(s -> s.capabilities(flags)); }
+    void nativeCapabilities(int flags) {
+        if (capabilities != flags) {
+            capabilities = flags;
+            command(service -> service.capabilities(flags));
+        }
+    }
     void nativeAccel(long time, int x, int y, int z, int tap) { command(s -> s.accel(time,x,y,z,tap)); }
     void nativeCompass(int heading, int status) { command(s -> s.compass(heading,status)); }
     void nativeCapture(short[] samples, int count) {

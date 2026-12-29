@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Arrays;
+import java.util.function.Consumer;
 
 /** Android owns persisted observations; loading this class never loads the firmware. */
 final class HealthStore extends SQLiteOpenHelper {
@@ -43,12 +44,7 @@ final class HealthStore extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE heart_minute(utc INTEGER PRIMARY KEY,bpm INTEGER,observed INTEGER)");
     }
     void putHeartMinute(long bpm, Instant at) {
-        if (bpm < 1 || bpm > 255 || at.isAfter(Instant.now().plusSeconds(60))) return;
-        long minute = Math.floorDiv(at.getEpochSecond(),60)*60;
-        if (minute < Instant.now().minusSeconds(30L*86400).getEpochSecond()) return;
-        SQLiteDatabase db = getWritableDatabase();
-        db.execSQL("INSERT INTO heart_minute VALUES(?,?,?) ON CONFLICT(utc) DO UPDATE SET bpm=excluded.bpm,observed=excluded.observed WHERE excluded.observed>=heart_minute.observed",new Object[]{minute,bpm,at.getEpochSecond()});
-        db.delete("heart_minute","utc<?",new String[]{Long.toString(Instant.now().minusSeconds(30L*86400).getEpochSecond())});
+        writeBatch(batch -> batch.putHeartMinute(bpm, at));
     }
     long[] heartSnapshot() {
 
@@ -63,25 +59,64 @@ final class HealthStore extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE phone_meta(id INTEGER PRIMARY KEY CHECK(id=1), synced INTEGER, source TEXT, zone TEXT, sleep_allowed INTEGER)");
     }
     void put(int metric, long value, Instant observed, String source) {
-        if (metric < 0 || metric >= METRICS || value < 0 || value > Integer.MAX_VALUE ||
-                observed.isAfter(Instant.now().plusSeconds(60))) return;
-        String day = observed.atZone(ZoneId.systemDefault()).toLocalDate().toString();
-        SQLiteDatabase db = getWritableDatabase();
-        db.beginTransaction();
+        writeBatch(batch -> batch.put(metric, value, observed, source));
+    }
+    void writeBatch(Consumer<ObservationBatch> updates) {
+        SQLiteDatabase database = getWritableDatabase();
+        database.beginTransaction();
         try {
-            // Daily totals are replacements, never sums of repeatedly delivered observations.
-            try (Cursor c = db.rawQuery("SELECT observed,source FROM observation WHERE day=? AND metric=?",
-                    new String[]{day, Integer.toString(metric)})) {
-                if (c.moveToFirst() && c.getLong(0) > observed.getEpochSecond() &&
-                    !(source.equals("health-services") && c.getString(1).startsWith("health-connect:"))) return;
+            ObservationBatch batch = new ObservationBatch(database);
+            updates.accept(batch);
+            batch.prune();
+            database.setTransactionSuccessful();
+        } finally {
+            database.endTransaction();
+        }
+    }
+    static final class ObservationBatch {
+        private final SQLiteDatabase database;
+        private final ZoneId zone = ZoneId.systemDefault();
+        private final Instant now = Instant.now();
+        private final long oldestMinute = now.getEpochSecond() - DAYS * 86400L;
+        private boolean hasDaily, hasHeart;
+
+        private ObservationBatch(SQLiteDatabase database) {
+            this.database = database;
+        }
+        void put(int metric, long value, Instant observed, String source) {
+            if (metric < 0 || metric >= METRICS || value < 0 || value > Integer.MAX_VALUE ||
+                    observed.isAfter(now.plusSeconds(60))) {
+                return;
             }
-            ContentValues row = new ContentValues();
-            row.put("day", day); row.put("metric", metric); row.put("value", value);
-            row.put("observed", observed.getEpochSecond()); row.put("source", source);
-            db.insertWithOnConflict("observation", null, row, SQLiteDatabase.CONFLICT_REPLACE);
-            db.delete("observation", "day<?", new String[]{LocalDate.now().minusDays(DAYS).toString()});
-            db.setTransactionSuccessful();
-        } finally { db.endTransaction(); }
+            String day = observed.atZone(zone).toLocalDate().toString();
+            // Daily totals are replacements, never sums of repeatedly delivered observations.
+            database.execSQL("INSERT INTO observation(day,metric,value,observed,source) VALUES(?,?,?,?,?) " +
+                    "ON CONFLICT(day,metric) DO UPDATE SET value=excluded.value,observed=excluded.observed,source=excluded.source " +
+                    "WHERE excluded.observed>observation.observed " +
+                    "OR (excluded.observed=observation.observed AND (excluded.value!=observation.value OR excluded.source!=observation.source)) " +
+                    "OR (excluded.source='health-services' AND observation.source GLOB 'health-connect:*')",
+                    new Object[]{day, metric, value, observed.getEpochSecond(), source});
+            hasDaily = true;
+        }
+        void putHeartMinute(long bpm, Instant at) {
+            long minute = Math.floorDiv(at.getEpochSecond(), 60) * 60;
+            if (bpm < 1 || bpm > 255 || at.isAfter(now.plusSeconds(60)) || minute < oldestMinute) {
+                return;
+            }
+            database.execSQL("INSERT INTO heart_minute VALUES(?,?,?) ON CONFLICT(utc) DO UPDATE " +
+                    "SET bpm=excluded.bpm,observed=excluded.observed WHERE excluded.observed>heart_minute.observed " +
+                    "OR (excluded.observed=heart_minute.observed AND excluded.bpm!=heart_minute.bpm)",
+                    new Object[]{minute, bpm, at.getEpochSecond()});
+            hasHeart = true;
+        }
+        private void prune() {
+            if (hasDaily) {
+                database.delete("observation", "day<?", new String[]{now.atZone(zone).toLocalDate().minusDays(DAYS).toString()});
+            }
+            if (hasHeart) {
+                database.delete("heart_minute", "utc<?", new String[]{Long.toString(oldestMinute)});
+            }
+        }
     }
     long[][] snapshot() {
         long[][] result = new long[2][DAYS * METRICS];

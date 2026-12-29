@@ -29,6 +29,10 @@ abstract class FirmwareEngine implements AutoCloseable {
     abstract int nativePlayback(short[] samples);
     abstract void nativeSnapshot(int[] battery, long[] values, long[] timestamps, int utcOffset, boolean clock24);
     abstract void nativeRefresh(int token);
+    void activateAndRefresh(int token) {
+        nativeSetActive(true);
+        nativeRefresh(token);
+    }
     abstract void nativeSetActive(boolean active);
     abstract boolean nativeIsParked();
     abstract long nativeCopyFrame(Bitmap bitmap);

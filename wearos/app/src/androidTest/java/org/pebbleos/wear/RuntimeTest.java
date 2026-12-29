@@ -97,7 +97,7 @@ public final class RuntimeTest {
             }
         }
         // Verify the same byte framing used by the unmodified mobile app reaches real firmware.
-        try (var socket = new java.net.Socket("127.0.0.1", org.pebbleos.bridge.Wire.PORT)) {
+        try (var socket = new java.net.Socket("127.0.0.1", WatchLink.FIRMWARE_PORT)) {
             socket.setSoTimeout(5000);
             var output = socket.getOutputStream();
             new org.pebbleos.bridge.Wire.Frame(3, new byte[]{1}).write(output);

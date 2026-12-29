@@ -12,6 +12,7 @@ import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Owns Android subscriptions. A passive service process has no listener and no JNI load. */
 final class HostServices {
@@ -69,28 +70,55 @@ final class HostServices {
     }
     static synchronized int[] batterySnapshot() { return instance==null ? new int[5] : instance.battery.clone(); }
     static synchronized void changed() { if (instance != null) instance.publish(); }
-    private final java.util.concurrent.atomic.AtomicBoolean pending=new java.util.concurrent.atomic.AtomicBoolean();
-    private final java.util.concurrent.atomic.AtomicBoolean publishing=new java.util.concurrent.atomic.AtomicBoolean();
+    private static final int DAILY = 1, DAILY_AND_HEART = 2, ALL_HISTORY = 3;
+    private static final long HISTORY_MILLIS = TimeUnit.DAYS.toMillis(HealthStore.DAYS);
+    private final AtomicInteger pending = new AtomicInteger();
+    private long lastSnapshotMillis, phoneExpiryMillis, heartExpiryMillis;
+    static synchronized void passiveChanged(boolean heartReceived) {
+        if (instance != null) {
+            instance.publish(heartReceived ? DAILY_AND_HEART : DAILY);
+        }
+    }
     private void publish() {
-        pending.set(true);
-        if(!publishing.compareAndSet(false,true))return;
-        worker.execute(() -> {
-          try { do {
-            pending.set(false);
-
-            try (HealthStore store = new HealthStore(context)) {
-                long[][] data = store.snapshot();
-                bridge.nativeSleep(store.sleepSnapshot());
+        publish(ALL_HISTORY);
+    }
+    private void publish(int scope) {
+        if (pending.getAndAccumulate(scope, Math::max) == 0) {
+            worker.execute(() -> publishSnapshot(pending.getAndSet(0)));
+        }
+    }
+    private void publishSnapshot(int scope) {
+        try (HealthStore store = new HealthStore(context)) {
+            long[][] data = store.snapshot();
+            long now = System.currentTimeMillis();
+            boolean refreshAll = scope == ALL_HISTORY || now < lastSnapshotMillis;
+            boolean refreshPhone = refreshAll || now >= phoneExpiryMillis;
+            long[] sleep = null;
+            if (refreshPhone) {
+                sleep = store.sleepSnapshot();
+                bridge.nativeSleep(sleep);
                 bridge.nativeWorkouts(store.workoutSnapshot());
-                bridge.nativeHeartHistory(store.heartSnapshot());
-                bridge.nativeStepHistory(store.stepSnapshot());
-                bridge.hostHealthSnapshot(data[0], data[1],
-                        TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000,
-                        DateFormat.is24HourFormat(context));
             }
-          } while(pending.get());
-          } finally { publishing.set(false);if(pending.get())publish(); }
-        });
+            if (refreshAll || scope == DAILY_AND_HEART || now >= heartExpiryMillis) {
+                long[] heart = store.heartSnapshot();
+                bridge.nativeHeartHistory(heart);
+                heartExpiryMillis = heart.length == 0 ? Long.MAX_VALUE : (heart[0] + 1) * 1000 + HISTORY_MILLIS;
+            }
+            if (refreshPhone) {
+                long[] steps = store.stepSnapshot();
+                bridge.nativeStepHistory(steps);
+                // Step intervals are ordered and non-overlapping. Their end cutoff is inclusive, unlike sleep.
+                phoneExpiryMillis = steps.length == 0 ? Long.MAX_VALUE : steps[1] + HISTORY_MILLIS + 1;
+                if (sleep != null) {
+                    for (int index = 1; index < sleep.length; index += 2) {
+                        phoneExpiryMillis = Math.min(phoneExpiryMillis, sleep[index] * 1000 + HISTORY_MILLIS);
+                    }
+                }
+            }
+            lastSnapshotMillis = now;
+            bridge.hostHealthSnapshot(data[0], data[1],
+                    TimeZone.getDefault().getOffset(now) / 1000, DateFormat.is24HourFormat(context));
+        }
     }
     static void register(Context c) {
         register(c, () -> {});

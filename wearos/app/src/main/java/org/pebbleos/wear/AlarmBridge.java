@@ -19,6 +19,9 @@ final class AlarmBridge {
     private static void schedule(Context c, int kind, long seconds, boolean force) {
         if (kind < 9 || kind > 12) return;
         var prefs = c.getSharedPreferences("deadlines",0);
+        if (!force && seconds == 0 && prefs.getLong("deadline" + kind, 0) == 0) {
+            return;
+        }
         boolean exact = Build.VERSION.SDK_INT < 31 || c.getSystemService(AlarmManager.class).canScheduleExactAlarms();
         if (!force && prefs.getLong("deadline"+kind,0) == seconds && prefs.getBoolean("exact"+kind,false) == exact) return;
         prefs.edit().putLong("deadline" + kind,seconds).commit();

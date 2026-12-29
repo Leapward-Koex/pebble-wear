@@ -22,6 +22,7 @@ final class QemuEngine extends FirmwareEngine {
     private final ExecutorService commands = Executors.newSingleThreadExecutor();
     private final ExecutorService inputCommands = Executors.newSingleThreadExecutor();
     private final Map<Integer, IoAction> pending = new LinkedHashMap<>();
+    private boolean flushPosted;
     private final Object displayGate = new Object();
     private boolean displayDirty = true;
     private long appFrameDeadline = -1; // guarded by displayGate
@@ -66,24 +67,53 @@ final class QemuEngine extends FirmwareEngine {
     private void send(int key, IoAction action) {
         synchronized (pending) {
             pending.put(key, action); // retain latest provider state while the guest sleeps
+            if (!ready || parked || flushPosted) {
+                return;
+            }
+            flushPosted = true;
         }
-        if (ready && !parked) execute(this::flush);
+        execute(() -> {
+            synchronized (pending) {
+                flushPosted = false;
+            }
+            flush();
+        });
     }
     private void flush() throws Exception {
-        if (!ready || parked) return;
+        flush(false);
+    }
+    private void flush(boolean resumeBeforeHistory) throws Exception {
+        if (!ready || parked) {
+            return;
+        }
         for (;;) {
             IoAction action;
+            Integer key = null;
             synchronized (pending) {
-                if (pending.isEmpty()) return;
-                Integer key = null;
                 for (int candidate : pending.keySet()) {
-                    if (candidate != 10 || bootDrawn) { key = candidate; break; }
+                    if (!desiredActive && isHistory(candidate)) {
+                        continue;
+                    }
+                    if (candidate != 10 || bootDrawn) {
+                        key = candidate;
+                        break;
+                    }
                 }
-                if (key == null) return;
+                if (key == null) {
+                    return;
+                }
                 action = pending.remove(key);
+            }
+            if (resumeBeforeHistory && isHistory(key)) {
+                // A long upload must never delay the guest's alarm and timer correction.
+                command(13, new byte[0]);
+                resumeBeforeHistory = false;
             }
             action.run();
         }
+    }
+    private static boolean isHistory(int key) {
+        return key == 202 || key == 203;
     }
     private void command(int kind, byte[] data) throws IOException {
         if (!rpc.command(kind, data)) throw new IOException("Guest rejected host command " + kind);
@@ -147,7 +177,7 @@ final class QemuEngine extends FirmwareEngine {
                     "-kernel", kernel.getAbsolutePath(), "-drive", "if=mtd,format=raw,file=" + flash,
                     "-display", "none",
                     "-monitor", "none", "-qmp", "unix:" + qmp + ",server=on,wait=off",
-                    "-serial", "null", "-serial", "tcp:" + Wire.LOOPBACK_HOST + ":" + Wire.PORT + ",server=on,wait=off",
+                    "-serial", "null", "-serial", "tcp:" + Wire.LOOPBACK_HOST + ":" + WatchLink.FIRMWARE_PORT + ",server=on,wait=off",
                     "-serial", "unix:" + console + ",server=on,wait=off",
                     "-serial", "unix:" + host + ",server=on,wait=off",
                     "-rtc", "base=utc", "-pidfile", pidfile.getAbsolutePath(), "-S", "-no-reboot"));
@@ -171,18 +201,24 @@ final class QemuEngine extends FirmwareEngine {
                 @Override public void request(int kind, int value) {
                     if (kind == 31) {
                         if (!bootDrawn) { bootDrawn = true; execute(QemuEngine.this::flush); }
-                        synchronized (displayGate) { displayDirty = true; displayGate.notifyAll(); }
+                        markDisplayDirty();
                         return;
                     }
                     if (kind == 29) {
                         frameFence.set(value);
-                        synchronized (displayGate) { displayDirty = true; displayGate.notifyAll(); }
+                        markDisplayDirty();
                         return;
                     }
                     if (kind == 21) {
                         ready = true;
                         synchronized (displayGate) { displayGate.notifyAll(); }
-                        execute(() -> { if (worker > 0) command(14, QemuRpc.ints(worker)); flush(); setActive(desiredActive); });
+                        execute(() -> {
+                            if (worker > 0) {
+                                command(14, QemuRpc.ints(worker));
+                            }
+                            flush();
+                            setActive(desiredActive, null);
+                        });
                     }
                     if (kind == 22) {
                         // Some apps paint their first complete view after the launch transition.
@@ -219,6 +255,14 @@ final class QemuEngine extends FirmwareEngine {
             } catch (IOException ignored) {}
         }, "Pebble-guest-log");
         logger.setDaemon(true); logger.start();
+    }
+    private void markDisplayDirty() {
+        synchronized (displayGate) {
+            if (!displayDirty && wanted && !parked && ready) {
+                displayGate.notifyAll();
+            }
+            displayDirty = true;
+        }
     }
     private void frames() {
         try {
@@ -267,31 +311,55 @@ final class QemuEngine extends FirmwareEngine {
             displayGate.notifyAll();
         }
     }
-    private void setActive(boolean active) throws Exception {
-        if (!ready || closed) return;
-        if (active && parked) {
-            if (!child.isAlive()) throw new IOException("ARM guest exited while parked");
+    private void setActive(boolean active, Integer refreshToken) throws Exception {
+        if (!ready || closed || active != desiredActive) {
+            return;
+        }
+        if (!active) {
+            if (!parked) {
+                synchronized (monitor) {
+                    monitor.execute("stop", null); // freeze virtual time before stopping host threads
+                    android.os.Process.sendSignal(pid, 19); // SIGSTOP
+                    parked = true;
+                }
+                events.request(20, 1);
+            }
+            return;
+        }
+        boolean resuming = parked;
+        if (resuming) {
+            if (!child.isAlive()) {
+                throw new IOException("ARM guest exited while parked");
+            }
             synchronized (monitor) {
                 android.os.Process.sendSignal(pid, 18); // SIGCONT
                 monitor.execute("cont", null);
                 parked = false;
             }
             synchronized (displayGate) { displayGate.notifyAll(); }
-            command(13, new byte[0]); flush();
-            events.request(20, 0);
-        } else if (!active && !parked) {
-            synchronized (monitor) {
-                monitor.execute("stop", null); // freeze virtual time before stopping host threads
-                android.os.Process.sendSignal(pid, 19); // SIGSTOP
-                parked = true;
+            // Guest command 11 already performs all the timer and alarm work of 13.
+            if (refreshToken == null) {
+                command(13, new byte[0]);
             }
-            events.request(20, 1);
+        }
+        flush(resuming && refreshToken != null);
+        if (refreshToken != null) {
+            command(11, QemuRpc.ints(refreshToken));
+        }
+        if (resuming) {
+            events.request(20, 0);
         }
     }
     @Override void nativeSetActive(boolean value) {
         desiredActive = value;
-        if (!value) synchronized (displayGate) { displayGate.notifyAll(); }
-        execute(() -> setActive(desiredActive));
+        if (!value) {
+            synchronized (displayGate) { displayGate.notifyAll(); }
+        }
+        execute(() -> setActive(value, null));
+    }
+    @Override void activateAndRefresh(int token) {
+        desiredActive = true;
+        execute(() -> setActive(true, token));
     }
     @Override boolean nativeReady() { return ready && !closed; }
     @Override boolean nativeIsParked() { return parked || closed; }
@@ -303,12 +371,20 @@ final class QemuEngine extends FirmwareEngine {
     @Override void nativeCapabilities(int flags) { send(1, () -> command(1, QemuRpc.ints(flags))); }
     @Override void nativeSnapshot(int[] battery, long[] values, long[] times, int offset, boolean clock24) {
         if (battery.length != 5 || values.length != 300 || times.length != 300) return;
-        ByteBuffer b = ByteBuffer.allocate(4832).order(ByteOrder.LITTLE_ENDIAN);
-        for (int value : battery) b.putInt(value);
-        b.putInt(offset).putInt(clock24 ? 1 : 0).putInt(0);
-        for (long value : values) b.putLong(value);
-        for (long time : times) b.putLong(time);
-        send(2, () -> command(2, b.array()));
+        send(2, () -> {
+            ByteBuffer snapshot = ByteBuffer.allocate(4832).order(ByteOrder.LITTLE_ENDIAN);
+            for (int value : battery) {
+                snapshot.putInt(value);
+            }
+            snapshot.putInt(offset).putInt(clock24 ? 1 : 0).putInt(0);
+            for (long value : values) {
+                snapshot.putLong(value);
+            }
+            for (long time : times) {
+                snapshot.putLong(time);
+            }
+            command(2, snapshot.array());
+        });
     }
     @Override void nativeAccel(long time, int x, int y, int z, int tap) {
         if (parked || !ready) return;
@@ -331,10 +407,15 @@ final class QemuEngine extends FirmwareEngine {
     }
     private void spans(int command, long[] spans, int width) {
         if (spans != null && (spans.length % width != 0 || spans.length / width > 256)) return;
-        byte[] values = spans == null ? new byte[0] : QemuRpc.longs(spans);
-        ByteBuffer b = ByteBuffer.allocate(8 + values.length).order(ByteOrder.LITTLE_ENDIAN);
-        b.putInt(spans == null ? 0 : 1).putInt(0).put(values);
-        send(command, () -> command(command, b.array()));
+        send(command, () -> {
+            int count = spans == null ? 0 : spans.length;
+            ByteBuffer payload = ByteBuffer.allocate(8 + count * Long.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+            payload.putInt(spans == null ? 0 : 1).putInt(0);
+            if (spans != null) {
+                payload.asLongBuffer().put(spans);
+            }
+            command(command, payload.array());
+        });
     }
     @Override void nativeSleep(long[] spans) { spans(6, spans, 2); }
     @Override void nativeWorkouts(long[] spans) { spans(7, spans, 3); }
