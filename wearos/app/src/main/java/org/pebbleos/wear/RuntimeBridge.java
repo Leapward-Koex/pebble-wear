@@ -8,6 +8,7 @@ import android.widget.Toast;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.util.concurrent.*;
+import org.pebbleos.bridge.DiagnosticWire;
 
 /** Android-side owner. No native library is loaded in the UI/health/phone process. */
 final class RuntimeBridge {
@@ -31,6 +32,8 @@ final class RuntimeBridge {
     private volatile boolean ready, parked = true;
     private volatile int pid;
     private volatile long generation;
+    private volatile long deliveredFrames, drawnFrames;
+    private long lastDrawnVersion;
     private volatile String status = "Starting Pebble…";
     private Context context;
     private SharedMemory shared;
@@ -205,6 +208,7 @@ final class RuntimeBridge {
                                 long next = ((long) session << 32) | (version & 0xffffffffL);
                                 frames.publish(pixels, next);
                                 generation = next;
+                                deliveredFrames++;
                             }
                             command(s -> s.acknowledge(version));
                             if (session == epoch && redrawPosted.compareAndSet(false, true)) {
@@ -578,6 +582,30 @@ final class RuntimeBridge {
     long nativeCopyFrame(Bitmap destination) { return copyFrame(destination,-1); }
     long frameGeneration() {
         return generation;
+    }
+
+    void frameDrawn(long version) {
+        if (version != lastDrawnVersion) {
+            lastDrawnVersion = version;
+            drawnFrames++;
+        }
+    }
+
+    Bundle batteryDiagnostics(boolean ending) throws RemoteException {
+        IFirmware service = remote;
+        if (service == null || !ready) {
+            return new Bundle();
+        }
+        long delivered = deliveredFrames;
+        long drawn = drawnFrames;
+        Bundle snapshot = service.diagnostics(ending);
+        if (service != remote || !ready || snapshot == null || snapshot.isEmpty()) {
+            return new Bundle();
+        }
+        snapshot.putLong(DiagnosticWire.DELIVERED, ending ? delivered : deliveredFrames);
+        snapshot.putLong(DiagnosticWire.DRAWN, ending ? drawn : drawnFrames);
+        snapshot.putBoolean(DiagnosticWire.CONTINUOUS, continuous);
+        return snapshot;
     }
 
     DisplayFrames.Frame presentFrame() {

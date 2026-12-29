@@ -8,9 +8,11 @@ import java.util.concurrent.*;
 /** One outstanding request; the reader separately delivers guest host events. */
 final class QemuRpc implements Closeable {
     static final int MAGIC = 0x31485750, MAX_PACKET = 8192;
+    static final int FRAME_READY = 31;
     private static final int ACK_TIMEOUT_SECONDS = 30;
     private static final int[] CONNECTION_CLOSED = new int[0];
     private final LocalSocket socket;
+    private final QemuCounters counters;
     private final InputStream input;
     private final OutputStream output;
     private final ArrayBlockingQueue<int[]> acknowledgements = new ArrayBlockingQueue<>(2);
@@ -20,7 +22,11 @@ final class QemuRpc implements Closeable {
         this(QemuMonitor.connect(path, child), events);
     }
     QemuRpc(LocalSocket socket, FirmwareEngine.Events events) throws IOException {
+        this(socket, new QemuCounters(), events);
+    }
+    QemuRpc(LocalSocket socket, QemuCounters counters, FirmwareEngine.Events events) throws IOException {
         this.socket = socket;
+        this.counters = counters;
         socket.setSoTimeout(0); // blocked read sleeps; command waits are bounded below
         input = new BufferedInputStream(socket.getInputStream());
         output = new BufferedOutputStream(socket.getOutputStream());
@@ -35,6 +41,7 @@ final class QemuRpc implements Closeable {
                     if (length > MAX_PACKET) throw new IOException("Oversize guest host-bridge packet");
                     byte[] bytes = new byte[length]; readFully(bytes);
                     ByteBuffer data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+                    counters.received(header.length + length, kind == 0x8000 && length == 8 && data.getInt(0) == FRAME_READY);
                     if (kind == 0x8000 && length == 8) events.request(data.getInt(), data.getInt());
                     else if (kind == 0x8001 && length == 8) {
                         if (!acknowledgements.offer(new int[]{data.getInt(), data.getInt()}))
@@ -63,6 +70,7 @@ final class QemuRpc implements Closeable {
         byte[] header = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
                 .putInt(MAGIC).putShort((short)kind).putShort((short)bytes.length).array();
         output.write(header); output.write(bytes); output.flush();
+        counters.sent(kind, header.length + bytes.length);
         try {
             // The launcher and system tasks can still be busy after readiness or a wakeup.
             int[] ack = acknowledgements.poll(ACK_TIMEOUT_SECONDS, TimeUnit.SECONDS);

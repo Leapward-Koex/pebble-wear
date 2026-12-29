@@ -1,9 +1,13 @@
 package org.pebbleos.wear;
 
+import android.os.BatteryManager;
+import android.os.PowerManager;
+import android.os.RemoteException;
 import android.util.Log;
 import com.google.android.gms.tasks.Tasks;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.wearable.*;
+import org.pebbleos.bridge.DiagnosticWire;
 import org.pebbleos.bridge.WatchOptions;
 import org.pebbleos.bridge.UpdateWire;
 import org.pebbleos.bridge.Wire;
@@ -37,6 +41,9 @@ public final class WatchLink extends WearableListenerService {
         String command = request.getString(WatchOptions.COMMAND, "");
         switch (command) {
             case "read" -> { }
+            case DiagnosticWire.BEGIN, DiagnosticWire.END -> {
+                return diagnostics(context, DiagnosticWire.END.equals(command));
+            }
             case WatchOptions.CONNECTION -> {
                 boolean enabled = request.getBoolean(WatchOptions.CONNECTION);
                 RuntimeService.enable(context, enabled);
@@ -95,6 +102,9 @@ public final class WatchLink extends WearableListenerService {
             default -> throw new IllegalArgumentException("Unknown watch option");
         }
         DataMap reply = new DataMap();
+        if (BuildConfig.FULL_EMULATION) {
+            reply.putInt(DiagnosticWire.SCHEMA, DiagnosticWire.VERSION);
+        }
         reply.putInt(WatchOptions.WATCH_VERSION_CODE, BuildConfig.VERSION_CODE);
         reply.putString(WatchOptions.WATCH_VERSION_NAME, BuildConfig.VERSION_NAME);
         reply.putInt(WatchOptions.STAGED_VERSION_CODE, WatchUpdates.stagedVersion(context));
@@ -110,6 +120,30 @@ public final class WatchLink extends WearableListenerService {
         reply.putBoolean(WatchOptions.CONNECTION, RuntimeService.enabled(context));
         return reply;
     }
+    private static DataMap diagnostics(android.content.Context context, boolean ending) throws IOException {
+        DataMap reply;
+        try {
+            reply = DataMap.fromBundle(RuntimeBridge.INSTANCE.batteryDiagnostics(ending));
+        } catch (RemoteException disconnected) {
+            throw new IOException("Emulator disconnected during diagnostics", disconnected);
+        }
+        reply.putInt(DiagnosticWire.SCHEMA, DiagnosticWire.VERSION);
+        reply.putInt(WatchOptions.WATCH_VERSION_CODE, BuildConfig.VERSION_CODE);
+        var prefs = context.getSharedPreferences(RuntimeService.PREFS, MODE_PRIVATE);
+        reply.putString(WatchOptions.DISPLAY, prefs.getString(WatchOptions.DISPLAY, RenderPolicy.DEFAULT_MODE));
+        reply.putString(WatchOptions.AOD_MODE, prefs.getString(WatchOptions.AOD_MODE, WatchOptions.DEFAULT_AOD_MODE));
+        PowerManager power = context.getSystemService(PowerManager.class);
+        reply.putInt(DiagnosticWire.THERMAL, power.getCurrentThermalStatus());
+        reply.putBoolean(DiagnosticWire.SAVER, power.isPowerSaveMode());
+        BatteryManager battery = context.getSystemService(BatteryManager.class);
+        int level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        if (level >= 0 && level <= 100) {
+            reply.putInt(DiagnosticWire.BATTERY, level);
+        }
+        reply.putBoolean(DiagnosticWire.CHARGING, battery.isCharging());
+        return reply;
+    }
+
     @Override public void onDataChanged(DataEventBuffer events) {
         for(DataEvent event:events) if(event.getType()==DataEvent.TYPE_DELETED && "/pebble/health/v2".equals(event.getDataItem().getUri().getPath())) {
             try(HealthStore store=new HealthStore(this)) { store.clearLegacyPhone(); } HostServices.changed();

@@ -18,6 +18,7 @@ import org.pebbleos.bridge.Wire;
 
 /** Full Cortex-M guest; Android owns the child lifetime, display pacing and sleep. */
 final class QemuEngine extends FirmwareEngine {
+    final QemuCounters counters = new QemuCounters();
     private final Context context;
     private final Events events;
     private final ExecutorService commands = Executors.newSingleThreadExecutor();
@@ -30,18 +31,25 @@ final class QemuEngine extends FirmwareEngine {
     private boolean displayDirty = true;
     private long appFrameDeadline = -1; // guarded by displayGate
     private java.lang.Process child;
-    private QemuMonitor monitor;
+    private volatile QemuMonitor monitor;
     private volatile GuestForeground foreground;
     private QemuRpc rpc;
     private GuestDisplay display;
     private volatile boolean ready, parked, closed, desiredActive = true, wanted;
+    private volatile boolean parking;
     private volatile boolean bootDrawn;
-    private int pid;
+    private volatile int pid;
     private int frameInterval = 50; // guarded by displayGate
     private volatile short[] pcm = new short[0];
     private final java.util.concurrent.atomic.AtomicInteger frameFence = new java.util.concurrent.atomic.AtomicInteger();
     interface IoAction { void run() throws Exception; }
     QemuEngine(Context context, Events events) { this.context = context; this.events = events; }
+    int childPid() { return pid; }
+    GuestForeground console() { return foreground; }
+    QemuMonitor qmp() { return monitor; }
+    boolean diagnosticsReady() {
+        return ready && desiredActive && !parking && !parked && !closed && child.isAlive();
+    }
     private void fail(Exception error) {
         if (closed) return;
         Log.e("PebbleFirmware", "ARM guest failure", error);
@@ -212,10 +220,10 @@ final class QemuEngine extends FirmwareEngine {
             monitor = new QemuMonitor(qmp, child);
             pid = Integer.parseInt(new String(Files.readAllBytes(pidfile.toPath()), StandardCharsets.US_ASCII).trim());
             if (pid <= 1) throw new IOException("Invalid ARM emulator PID");
-            rpc = new QemuRpc(host, child, new Events() {
+            rpc = new QemuRpc(QemuMonitor.connect(host, child), counters, new Events() {
                 @Override public void frame() {}
                 @Override public void request(int kind, int value) {
-                    if (kind == 31) {
+                    if (kind == QemuRpc.FRAME_READY) {
                         if (!bootDrawn) { bootDrawn = true; execute(QemuEngine.this::flush); }
                         markDisplayDirty();
                         return;
@@ -257,6 +265,7 @@ final class QemuEngine extends FirmwareEngine {
             Thread frames = new Thread(this::frames, "Pebble-guest-display");
             frames.setDaemon(true); frames.start();
             monitor.execute("cont", null);
+            counters.resumed();
             if (BuildConfig.SHARED_FRAMEBUFFER && !sharedFrame.delete()) {
                 Log.w("PebbleFirmware", "Could not unlink the private display mapping");
             }
@@ -350,10 +359,13 @@ final class QemuEngine extends FirmwareEngine {
                     if (desiredActive || closed) {
                         return;
                     }
+                    parking = true;
                     input.releaseHeld(monitor);
                     monitor.execute("stop", null); // freeze virtual time before stopping host threads
                     android.os.Process.sendSignal(pid, 19); // SIGSTOP
+                    counters.parked();
                     parked = true;
+                    parking = false;
                 }
                 events.request(20, 1);
             }
@@ -367,6 +379,7 @@ final class QemuEngine extends FirmwareEngine {
             synchronized (monitor) {
                 android.os.Process.sendSignal(pid, 18); // SIGCONT
                 monitor.execute("cont", null);
+                counters.resumed();
                 parked = false;
             }
             synchronized (displayGate) { displayGate.notifyAll(); }
@@ -481,6 +494,7 @@ final class QemuEngine extends FirmwareEngine {
     @Override public void close() {
         if (closed) return;
         closed = true; ready = false;
+        counters.stopped();
         input.close();
         if (foreground != null) {
             foreground.close();

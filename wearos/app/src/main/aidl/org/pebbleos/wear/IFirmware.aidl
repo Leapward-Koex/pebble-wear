@@ -1,4 +1,5 @@
 package org.pebbleos.wear;
+import android.os.Bundle;
 import android.os.SharedMemory;
 import android.os.ParcelFileDescriptor;
 import org.pebbleos.wear.IFirmwareEvents;
@@ -28,4 +29,5 @@ interface IFirmware {
     oneway void stopWorker();
     boolean install(in ParcelFileDescriptor archive);
     oneway void terminate();
+    Bundle diagnostics(boolean ending);
 }

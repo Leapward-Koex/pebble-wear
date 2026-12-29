@@ -268,10 +268,12 @@ final class PebbleView extends View {
             paint.setColorFilter(lowBit ? null : colorDimFilter);
             paint.setFilterBitmap(!lowBit);
             canvas.drawBitmap(ambientFrame(), null, ambientTarget, paint);
+            RuntimeBridge.INSTANCE.frameDrawn(frameGeneration);
             paint.setColorFilter(null);
             return;
         }
         renderer.draw(canvas, paint, frame, frameGeneration, getWidth(), getHeight(), controlsPinned(), display);
+        RuntimeBridge.INSTANCE.frameDrawn(frameGeneration);
         if (touchOnly || (!controlsPinned() && !controlsVisible && keys.size() == 0)) {
             return;
         }

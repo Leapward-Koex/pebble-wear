@@ -4,6 +4,9 @@ import android.content.Intent;
 import android.os.SystemClock;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import com.google.android.gms.wearable.DataMap;
+import org.pebbleos.bridge.DiagnosticWire;
+import org.pebbleos.bridge.WatchOptions;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -29,6 +32,13 @@ public final class EmulationProcessTest {
         assertTrue("ARM guest did not boot", RuntimeBridge.INSTANCE.nativeReady());
         File pidfile = new File(target.getFilesDir(), "arm-guest-v1/pid");
         int pid = Integer.parseInt(new String(Files.readAllBytes(pidfile.toPath()), StandardCharsets.US_ASCII).trim());
+        DataMap request = new DataMap();
+        request.putString(WatchOptions.COMMAND, DiagnosticWire.BEGIN);
+        DataMap active = DataMap.fromByteArray(WatchLink.applyOptions(target, request).toByteArray());
+        assertTrue(active.getBoolean(DiagnosticWire.ACTIVE));
+        assertTrue(active.getLong(DiagnosticWire.SESSION) > 0);
+        assertTrue(active.containsKey(DiagnosticWire.HOST_PACKETS));
+        assertTrue(active.containsKey(DiagnosticWire.DRAWN));
         try {
             instrumentation.runOnMainSync(() -> { GuestSessionService.pause(target); RuntimeBridge.INSTANCE.active(false); });
             deadline = SystemClock.elapsedRealtime() + 5000;
@@ -37,6 +47,13 @@ public final class EmulationProcessTest {
             String[] before = stat(pid);
             assertEquals("QEMU host threads were not stopped", "T", before[0]);
             long minute = System.currentTimeMillis() / 60000;
+            request.putString(WatchOptions.COMMAND, DiagnosticWire.END);
+            DataMap paused = DataMap.fromByteArray(WatchLink.applyOptions(target, request).toByteArray());
+            assertEquals(active.getLong(DiagnosticWire.SESSION), paused.getLong(DiagnosticWire.SESSION));
+            assertFalse(paused.getBoolean(DiagnosticWire.ACTIVE));
+            assertFalse(paused.containsKey(DiagnosticWire.GUEST_RUN_MS));
+            assertFalse(paused.containsKey(DiagnosticWire.FLUSHES));
+            assertTrue(paused.getLong(DiagnosticWire.PARKS) > active.getLong(DiagnosticWire.PARKS));
             SystemClock.sleep(500);
             String[] after = stat(pid);
             if (minute == System.currentTimeMillis() / 60000) {

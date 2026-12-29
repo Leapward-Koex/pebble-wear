@@ -18,6 +18,7 @@ public final class FirmwareService extends Service implements NativeEngine.Event
     private final AtomicBoolean installPending = new AtomicBoolean();
     private final AtomicBoolean framePosted = new AtomicBoolean();
     private FirmwareEngine engine;
+    private final QemuDiagnostics diagnostics = new QemuDiagnostics();
     @Override public void onCreate() {
         super.onCreate();
         engine = BuildConfig.FULL_EMULATION ? new QemuEngine(this, this) : new NativeEngine(this);
@@ -143,6 +144,12 @@ public final class FirmwareService extends Service implements NativeEngine.Event
             return true;
         }
         @Override public void terminate() { Process.killProcess(Process.myPid()); }
+        @Override public Bundle diagnostics(boolean ending) {
+            if (engine instanceof QemuEngine emulator && emulator.nativeReady()) {
+                return diagnostics.sample(emulator, ending);
+            }
+            return new Bundle();
+        }
     };
     private void receiveHistory(SharedMemory memory,int count,boolean steps) {
         ByteBuffer buffer=null;

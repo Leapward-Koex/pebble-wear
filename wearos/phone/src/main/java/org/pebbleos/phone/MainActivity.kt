@@ -37,6 +37,9 @@ class MainActivity : FragmentActivity() {
     private var watchOptions: DataMap? = null
     private val watchUpdater by lazy { ViewModelProvider(this)[WatchUpdater::class.java] }
     private var updateObserver: Job? = null
+    private val diagnostics by lazy { ViewModelProvider(this)[BatteryDiagnostics::class.java] }
+    private var diagnosticObserver: Job? = null
+    private var countdown: TextView? = null
     private var progressLabel: TextView? = null
     private var progressBar: ProgressBar? = null
     private val pairing by lazy { ViewModelProvider(this)[PairingModel::class.java] }
@@ -131,6 +134,7 @@ class MainActivity : FragmentActivity() {
         RelayService.restoreIfEnabled(this)
         when (page) {
             "Update" -> observeUpdate()
+            "Diagnostics" -> observeDiagnostics()
             "Setup" -> observePairing()
             "Computer" -> {
                 if (isLinked()) {
@@ -146,6 +150,7 @@ class MainActivity : FragmentActivity() {
     override fun onPause() {
         foreground = false
         stopObservingUpdate()
+        stopObservingDiagnostics()
         stopObservingPairing()
         prefs.unregisterOnSharedPreferenceChangeListener(bridgeChanges)
         super.onPause()
@@ -177,7 +182,7 @@ class MainActivity : FragmentActivity() {
                 when (page) {
                     "Overview" -> finish()
                     "Computer" -> navigate("Setup")
-                    "About", "Watch", "Update" -> navigate("Settings")
+                    "About", "Watch", "Update", "Diagnostics" -> navigate("Settings")
                     else -> navigate("Overview")
                 }
             }
@@ -190,10 +195,11 @@ class MainActivity : FragmentActivity() {
         connection = null
         progressLabel = null
         progressBar = null
+        countdown = null
         val back = when (page) {
             "Computer" -> "Setup"
             "Setup" -> "Overview"
-            "Watch", "About", "Update" -> "Settings"
+            "Watch", "About", "Update", "Diagnostics" -> "Settings"
             else -> null
         }
         root.addView(topBar(back))
@@ -213,6 +219,7 @@ class MainActivity : FragmentActivity() {
             "Computer" -> "Set up with a computer"
             "Watch" -> "Watch behavior"
             "Update" -> "Watch update"
+            "Diagnostics" -> "Battery diagnostics"
             else -> null
         }
         if (heading != null) add(body, title(this, heading, 33, INK), 10)
@@ -230,6 +237,7 @@ class MainActivity : FragmentActivity() {
             "Settings" -> settings()
             "Watch" -> watchSettings()
             "Update" -> watchUpdate()
+            "Diagnostics" -> batteryDiagnostics()
             "About" -> about()
             else -> overview()
         }
@@ -278,6 +286,10 @@ class MainActivity : FragmentActivity() {
     }
     private fun copy(value: String) { add(body, text(this, value, 16, MUTED), 16) }
     private fun navigate(next: String) {
+        if (page == "Diagnostics" && next != page) {
+            stopObservingDiagnostics()
+            diagnostics.cancel()
+        }
         if (page == "Update" && next != page) {
             stopObservingUpdate()
             watchUpdater.cancel()
@@ -288,6 +300,10 @@ class MainActivity : FragmentActivity() {
         }
         page = next
         message = ""
+        if (next == "Diagnostics" && foreground) {
+            observeDiagnostics()
+            return
+        }
         if (next == "Setup" && foreground) {
             observePairing()
         }
@@ -610,6 +626,7 @@ class MainActivity : FragmentActivity() {
         }
         row("Watch behavior", "Touch controls, display appearance, always-on display and background activity.") { navigate("Watch") }
         row("Watch update", "Check the installed version and send an update from this phone.") { navigate("Update") }
+        row("Battery diagnostics", "Measure emulator CPU, frames and communication on your watch.") { navigate("Diagnostics") }
         section("Help")
         if (watchName != null) {
             row("Pebble connection setup", "Check or repair the link to the official Pebble app.") { navigate("Setup") }
@@ -619,6 +636,120 @@ class MainActivity : FragmentActivity() {
         }
         row("About Pebble Full", "Version and compatibility.") { navigate("About") }
     }
+    private fun observeDiagnostics() {
+        stopObservingDiagnostics()
+        diagnostics.select(prefs.getString("watch", null))
+        diagnosticObserver = lifecycleScope.launch {
+            diagnostics.state.collect { state ->
+                if (state.stage == TestStage.RECORDING && countdown != null) {
+                    showRemainingTime(state)
+                } else {
+                    render()
+                }
+            }
+        }
+    }
+
+    private fun stopObservingDiagnostics() {
+        diagnosticObserver?.cancel()
+        diagnosticObserver = null
+    }
+
+    private fun showRemainingTime(state: DiagnosticState) {
+        countdown?.text = "${state.remaining} s left"
+        progressBar?.progress = state.seconds - state.remaining
+    }
+
+    private fun batteryDiagnostics() {
+        val node = prefs.getString("watch", null)
+        if (node == null) {
+            copy("Choose a paired Wear OS watch to run a test.")
+            action("Find my watch", true) { navigate("Setup") }
+            return
+        }
+        val watchName = prefs.getString("watchName", null).orEmpty().ifBlank { "Your watch" }
+        val state = diagnostics.state.value
+        if (state.stage != TestStage.IDLE) {
+            body.keepScreenOn = true
+            when (state.stage) {
+                TestStage.STARTING -> busy("Reading initial counters on $watchName…")
+                TestStage.FINISHING -> busy("Collecting the final readings…")
+                TestStage.RECORDING -> {
+                    val hero = panel(this, HERO, 26, 19)
+                    add(hero, title(this, watchName, 15, LIME), 8)
+                    countdown = title(this, "", 34, HERO_INK)
+                    add(hero, countdown, 12)
+                    progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                        max = state.seconds
+                        progressTintList = android.content.res.ColorStateList.valueOf(getColor(LIME))
+                    }
+                    add(hero, progressBar, 2)
+                    add(body, hero, 14)
+                    showRemainingTime(state)
+                }
+                TestStage.IDLE -> Unit
+            }
+            copy("Keep the watch awake and use it normally. The test won’t change the watch’s screen timeout.")
+            action("Cancel test") { diagnostics.cancel() }
+            return
+        }
+        if (state.error.isNotEmpty()) {
+            report(state.error)
+            if (state.updateRequired) {
+                action("Watch update", true) { navigate("Update") }
+            }
+        }
+        val result = state.report
+        if (result == null) {
+            val intro = panel(this, MINT, 23, 18)
+            add(intro, title(this, watchName, 19, INK), 8)
+            add(intro, text(this, "Open $appName on the watch. First measure the watchface without touching it. Then repeat while scrolling through menus.", 16, INK), 0)
+            add(body, intro, 14)
+        } else {
+            val hero = panel(this, HERO, 26, 19)
+            add(hero, title(this, "QEMU CPU · one core", 15, LIME), 6)
+            add(hero, title(this, result.cpu, 34, HERO_INK), 6)
+            add(hero, text(this, result.interval, 15, HERO_DETAIL), 0)
+            add(body, hero, 12)
+            if (result.note.isNotEmpty()) {
+                copy(result.note)
+            }
+            action("Copy report", true) {
+                val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
+                    "Pebble battery diagnostics", result.asText(BuildConfig.VERSION_CODE)))
+                Toast.makeText(this, "Report copied", Toast.LENGTH_SHORT).show()
+            }
+        }
+        val durations = BatteryDiagnostics.durations
+        row("Test duration", "${state.seconds} seconds") {
+            AlertDialog.Builder(this).setTitle("Test duration")
+                .setSingleChoiceItems(durations.map { "$it seconds" }.toTypedArray(), durations.indexOf(state.seconds)) { dialog, which ->
+                    dialog.dismiss()
+                    diagnostics.duration(durations[which])
+                }.show()
+        }
+        action(if (result == null) { "Start test" } else { "Run another test" },
+            result == null && !state.updateRequired) {
+            message = ""
+            diagnostics.start()
+        }
+        if (result == null) {
+            copy("This measures CPU work and emulator activity. Battery percentage changes too slowly to estimate runtime from a short test.")
+            return
+        }
+        result.sections.forEach { (heading, entries) ->
+            section(heading)
+            val details = panel(this, SURFACE, 20, 16)
+            entries.forEachIndexed { index, (label, value) ->
+                add(details, text(this, label, 14, MUTED), 2)
+                add(details, title(this, value, 17, INK), if (index == entries.lastIndex) { 0 } else { 14 })
+            }
+            add(body, details, 8)
+        }
+        copy("QEMU measures Android CPU time. PebbleOS measures time running or waiting inside the emulator. Repeated or skipped refreshes can produce fewer visible frames.")
+    }
+
     private fun observeUpdate() {
         val node = prefs.getString("watch", null) ?: return
         updateObserver?.cancel()

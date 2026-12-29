@@ -46,3 +46,31 @@ For bundled Pebble Full builds, see [updating the watch from the phone](WATCH_UP
 For optional health history, choose **Health** and grant the Health Connect permissions you want. See [which health data is shared](HEALTH_MAPPING.md).
 
 You can review watch access under **Settings → Watch behavior → Watch permissions**. The default mode returns to the watch face and parks PebbleOS during sleep. **Keep apps running with screen off** keeps the guest active for longer-running timers and demos. See [sleep and timers](SESSION_EXECUTION.md).
+
+## Battery diagnostics
+
+With build 26 or later on both devices, open the Pebble face on your watch.
+On the phone, open **Settings → Battery diagnostics**. Choose 10, 30 or 60
+seconds and tap **Start test**. Leave the watch awake and the phone on the
+test screen. Run once with the watchface untouched, then again while scrolling
+through menus. Use **Copy report** after each run to keep the results for
+comparison. Starting a new test replaces the last result.
+
+The phone reads watch counters at the start and end. It does not wake a parked
+emulator, hold a watch wake lock or request updates throughout the test.
+The elapsed interval comes from the watch and includes transport delays.
+
+| Reading | Interpretation |
+| --- | --- |
+| QEMU CPU | The emulator process's user and kernel CPU time divided by elapsed time. One fully occupied core is 100%. This excludes Android rendering and display power. |
+| PebbleOS running and waiting | Guest execution and wait-for-interrupt time from the guest console. These percentages describe the virtual CPU while running. A guest analytics reset may leave them unavailable. |
+| Translation cache flushes | Number of full QEMU translation block cache flushes during the test. |
+| Frames | Guest refresh notifications, frames delivered to the Android UI and distinct frame versions drawn by the watch app. Repeats and frame pacing can separate these counts. |
+| Emulator traffic | Packets and bytes in each direction on the private UART3 bridge, including headers. Motion counts accelerometer messages. |
+| Watch conditions | Battery level, charging, power saver, thermal status, display mode and continuous session at the endpoints. |
+
+Check the running duration and pause count before comparing runs. If the watch
+sleeps, the host CPU percentage and rates include that time. Optional readings
+can be unavailable on some devices. A short sample cannot predict battery life.
+The report contains aggregate measurements and settings, without log contents,
+raw motion data or device identifiers.
