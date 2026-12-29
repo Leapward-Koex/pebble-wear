@@ -25,9 +25,16 @@ Raw preserves the guest colours. Sunlight uses the [Pebble SDK palette](https://
 
 The pixel spacing slider reserves 0–20% of each source cell along its right and bottom edges for the grid. A gap narrower than a display pixel is drawn by blending the covered fraction. For the previous fullscreen appearance, select **Fullscreen · Smooth**, **Raw** and **0%**.
 
+## Interactive performance
+
+Build 23 targets up to **36 fps** in Smooth mode, matching the existing 28 ms PebbleOS animation interval. Balanced and Battery saver retain their 34 ms and 100 ms intervals. Power saving and moderate or higher thermal status limit delivery to 10 fps. The emulator waits for a guest draw and continues to sleep between updates. The selected rate is a ceiling, so fewer frames are expected on static screens and short animations.
+
+On Android 13 and later, hardware canvases use a runtime shader for pixel scaling, colour and gaps. The same sampling tables drive the software fallback. The display swaps two reusable bitmaps and presents the newest complete frame. The ambient clock and watch-face snapshots use their existing rendering paths.
+
 ## Checks on a watch
 
 1. Compare small text and checkerboard details with Direct · Area and Fullscreen · Smooth on the same legacy face. Open the Pebble menu to check native graphics.
 2. Test 0%, 6% and 20% spacing and change only the colour. Switch faces, put the watch to sleep and wake it again. Confirm the saved values in the companion.
 3. Check the bottom tap, edge buttons, upward swipe and touch input with the centred and cropped modes.
 4. Check Minimal, Pebble and Off while the screen is dim. Interactive filters leave all three ambient paths alone. The filter has no timer and reuses the rendered image until a frame, setting or layout changes.
+5. Hold the face to open the Pebble menu. Try small vertical drags, fast flicks and a reversal. The shorter drag threshold applies to recognised built-in screens. Third-party apps receive their original coordinates.

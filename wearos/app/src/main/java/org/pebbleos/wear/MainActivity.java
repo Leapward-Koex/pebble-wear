@@ -52,8 +52,8 @@ public final class MainActivity extends FragmentActivity
     private SharedPreferences runtimeOptions;
     private boolean firmwareRequested, ticksRegistered;
     private boolean wearAmbient, homeApp, guideShowing, guidePresented, idleWatchfaceRequested, idleOnAwakeDisplay;
-    private int backKeyDown = KeyEvent.KEYCODE_UNKNOWN;
-    private boolean backKeyHeld;
+    private int homeKeyDown = KeyEvent.KEYCODE_UNKNOWN;
+    private boolean homeKeyHeld;
     private boolean resumed;
     private boolean touchOnly;
     private boolean activeBeforePause;
@@ -189,8 +189,11 @@ public final class MainActivity extends FragmentActivity
         AmbientModeSupport.attach(this);
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
-                if (canForwardInput()) press(0);
-                else if (screen != Screen.AMBIENT) finish();
+                if (canForwardInput()) {
+                    press(0);
+                } else if (screen != Screen.AMBIENT) {
+                    finish();
+                }
             }
         });
         getWindow().getDecorView().setSystemUiVisibility(5894);
@@ -354,6 +357,9 @@ public final class MainActivity extends FragmentActivity
             restartIdleTimer();
             postPermissionPrompt();
         } else {
+            if (view != null) {
+                view.releaseInput();
+            }
             releaseKeys();
         }
     }
@@ -591,6 +597,9 @@ public final class MainActivity extends FragmentActivity
     }
 
     private void press(int key) {
+        if ((heldKeys & (1 << key)) != 0) {
+            return;
+        }
         onUserInteraction();
         RuntimeBridge.INSTANCE.key(key, true);
         RuntimeBridge.INSTANCE.key(key, false);
@@ -601,16 +610,18 @@ public final class MainActivity extends FragmentActivity
             if ((heldKeys & (1 << key)) != 0) RuntimeBridge.INSTANCE.key(key, false);
         }
         heldKeys = 0;
-        backKeyDown = KeyEvent.KEYCODE_UNKNOWN;
-        backKeyHeld = false;
+        homeKeyDown = KeyEvent.KEYCODE_UNKNOWN;
+        homeKeyHeld = false;
     }
 
-    private boolean isBackKey(int keyCode) {
-        return keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_STEM_1
-                || (touchOnly && (keyCode == KeyEvent.KEYCODE_STEM_PRIMARY || keyCode == KeyEvent.KEYCODE_HOME));
+    private boolean isTouchHomeKey(int keyCode) {
+        return touchOnly && (keyCode == KeyEvent.KEYCODE_STEM_PRIMARY || keyCode == KeyEvent.KEYCODE_HOME);
     }
 
     private int pebbleKey(int keyCode) {
+        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_STEM_1) {
+            return 0;
+        }
         if (touchOnly) {
             return -1;
         }
@@ -639,18 +650,21 @@ public final class MainActivity extends FragmentActivity
     }
 
     @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (isBackKey(keyCode) && (homeApp || touchOnly) && canForwardInput()) {
+        if (isTouchHomeKey(keyCode) && canForwardInput()) {
             if (event.getRepeatCount() == 0) {
-                backKeyDown = keyCode;
-                backKeyHeld = false;
-            } else if (keyCode == backKeyDown && event.isLongPress()) {
-                backKeyHeld = true;
+                homeKeyDown = keyCode;
+                homeKeyHeld = false;
+            } else if (keyCode == homeKeyDown && event.isLongPress()) {
+                homeKeyHeld = true;
             }
             return true;
         }
         int key = pebbleKey(keyCode);
         if (key >= 0 && canForwardInput()) {
-            if (event.getRepeatCount() == 0) {
+            if (event.getRepeatCount() == 0 && (heldKeys & (1 << key)) == 0) {
+                if (key == 0 && view != null) {
+                    view.cancelFaceHold();
+                }
                 heldKeys |= 1 << key;
                 RuntimeBridge.INSTANCE.key(key, true);
             }
@@ -660,10 +674,10 @@ public final class MainActivity extends FragmentActivity
     }
 
     @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
-        if (isBackKey(keyCode) && keyCode == backKeyDown) {
-            backKeyDown = KeyEvent.KEYCODE_UNKNOWN;
-            // A held hardware Back may be claimed by the watch for its own shortcut.
-            if (!backKeyHeld && !event.isCanceled() && hasWindowFocus() && canForwardInput()
+        if (isTouchHomeKey(keyCode) && keyCode == homeKeyDown) {
+            homeKeyDown = KeyEvent.KEYCODE_UNKNOWN;
+            // A held hardware Home may be claimed by the watch for its own shortcut.
+            if (!homeKeyHeld && !event.isCanceled() && hasWindowFocus() && canForwardInput()
                     && event.getEventTime() - event.getDownTime() < ViewConfiguration.getLongPressTimeout()) {
                 press(0);
             }

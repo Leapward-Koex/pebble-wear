@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.*;
 import org.pebbleos.bridge.Wire;
 
@@ -21,6 +22,8 @@ final class QemuEngine extends FirmwareEngine {
     private final Events events;
     private final ExecutorService commands = Executors.newSingleThreadExecutor();
     private final ExecutorService inputCommands = Executors.newSingleThreadExecutor();
+    private final QemuInput input = new QemuInput();
+    private final AtomicBoolean inputPosted = new AtomicBoolean();
     private final Map<Integer, IoAction> pending = new LinkedHashMap<>();
     private boolean flushPosted;
     private final Object displayGate = new Object();
@@ -28,6 +31,7 @@ final class QemuEngine extends FirmwareEngine {
     private long appFrameDeadline = -1; // guarded by displayGate
     private java.lang.Process child;
     private QemuMonitor monitor;
+    private volatile GuestForeground foreground;
     private QemuRpc rpc;
     private GuestDisplay display;
     private volatile boolean ready, parked, closed, desiredActive = true, wanted;
@@ -52,15 +56,27 @@ final class QemuEngine extends FirmwareEngine {
         try { executor.execute(() -> { if (!closed) try { action.run(); } catch (Exception e) { fail(e); } }); }
         catch (RejectedExecutionException ignored) {}
     }
-    private void input(IoAction action) {
+    private void postInput() {
+        if (!inputPosted.compareAndSet(false, true)) {
+            return;
+        }
         // A health-history upload or a slow serial reply must not delay buttons.
         execute(inputCommands, () -> {
-            synchronized (displayGate) {
-                while (ready && parked && desiredActive && !closed) displayGate.wait();
+            while (ready && !closed) {
+                synchronized (displayGate) {
+                    while (ready && parked && desiredActive && !closed) {
+                        displayGate.wait();
+                    }
+                }
+                synchronized (monitor) {
+                    if (closed || parked || !input.sendNext(monitor)) {
+                        break;
+                    }
+                }
             }
-            if (!ready || parked) return;
-            synchronized (monitor) {
-                if (!closed && !parked) action.run();
+            inputPosted.set(false);
+            if (!closed && (!parked || desiredActive) && input.hasPending()) {
+                postInput();
             }
         });
     }
@@ -221,6 +237,10 @@ final class QemuEngine extends FirmwareEngine {
                         });
                     }
                     if (kind == 22) {
+                        GuestForeground current = foreground;
+                        if (current != null) {
+                            current.appChanged();
+                        }
                         // Some apps paint their first complete view after the launch transition.
                         // Take one settled frame without turning on continuous polling.
                         synchronized (displayGate) {
@@ -232,8 +252,7 @@ final class QemuEngine extends FirmwareEngine {
                 }
             });
             LocalSocket logging = QemuMonitor.connect(console, child);
-            logging.setSoTimeout(0);
-            log(logging.getInputStream(), "");
+            foreground = new GuestForeground(logging, type -> events.request(GuestForeground.EVENT, type));
             if (!BuildConfig.SHARED_FRAMEBUFFER) display = new QemuDisplay(screen, child);
             Thread frames = new Thread(this::frames, "Pebble-guest-display");
             frames.setDaemon(true); frames.start();
@@ -268,6 +287,7 @@ final class QemuEngine extends FirmwareEngine {
         try {
             long lastFrameStart = -1;
             while (!closed) {
+                long frameStart = 0;
                 synchronized (displayGate) {
                     while (!closed) {
                         if (!wanted || parked || !ready) { displayGate.wait(); continue; }
@@ -283,7 +303,7 @@ final class QemuEngine extends FirmwareEngine {
                         }
                         long remaining = lastFrameStart < 0 ? 0 : lastFrameStart + frameInterval - now;
                         if (remaining > 0) { displayGate.wait(remaining); continue; }
-                        lastFrameStart = now;
+                        frameStart = now;
                         displayDirty = false;
                         break;
                     }
@@ -294,9 +314,14 @@ final class QemuEngine extends FirmwareEngine {
                     if (fence != 0) frameFence.compareAndSet(0, fence);
                     synchronized (displayGate) {
                         displayDirty = true;
+                        // A concurrent guest write prevented a stable read. Retry without spending a frame.
+                        if (!closed && wanted && !parked) {
+                            displayGate.wait(1);
+                        }
                     }
                     continue;
                 }
+                lastFrameStart = frameStart;
                 events.frame();
                 if (fence != 0) events.request(29, fence);
             }
@@ -318,6 +343,14 @@ final class QemuEngine extends FirmwareEngine {
         if (!active) {
             if (!parked) {
                 synchronized (monitor) {
+                    // The power command can overtake a release waiting on the input worker.
+                    while (!desiredActive && input.hasPending()) {
+                        input.sendNext(monitor);
+                    }
+                    if (desiredActive || closed) {
+                        return;
+                    }
+                    input.releaseHeld(monitor);
                     monitor.execute("stop", null); // freeze virtual time before stopping host threads
                     android.os.Process.sendSignal(pid, 19); // SIGSTOP
                     parked = true;
@@ -353,6 +386,7 @@ final class QemuEngine extends FirmwareEngine {
     @Override void nativeSetActive(boolean value) {
         desiredActive = value;
         if (!value) {
+            input.stopInput(parked);
             synchronized (displayGate) { displayGate.notifyAll(); }
         }
         execute(() -> setActive(value, null));
@@ -429,22 +463,16 @@ final class QemuEngine extends FirmwareEngine {
     @Override void nativeRefresh(int token) { execute(() -> { if (!parked && ready) command(11, QemuRpc.ints(token)); }); }
     @Override void nativeStopWorker() { send(12, () -> command(12, new byte[0])); }
     @Override void nativeKey(int key, boolean down) {
-        if (key < 0 || key > 3) return;
-        input(() -> {
-            JSONObject data = new JSONObject().put("down", down).put("key", new JSONObject()
-                    .put("type", "qcode").put("data", new String[]{"left", "up", "right", "down"}[key]));
-            monitor.execute("input-send-event", new JSONObject().put("events", new JSONArray()
-                    .put(new JSONObject().put("type", "key").put("data", data))));
-        });
+        if (ready && desiredActive && !closed && key >= 0 && key <= 3) {
+            input.key(key, down);
+            postInput();
+        }
     }
-    @Override void nativeTouch(boolean down, int x, int y) {
-        input(() -> {
-            JSONArray input = new JSONArray();
-            input.put(new JSONObject().put("type", "abs").put("data", new JSONObject().put("axis", "x").put("value", x * 32767 / 259)));
-            input.put(new JSONObject().put("type", "abs").put("data", new JSONObject().put("axis", "y").put("value", y * 32767 / 259)));
-            input.put(new JSONObject().put("type", "btn").put("data", new JSONObject().put("button", "left").put("down", down)));
-            monitor.execute("input-send-event", new JSONObject().put("events", input));
-        });
+    @Override void nativeTouch(boolean down, int horizontal, int vertical) {
+        if (ready && desiredActive && !closed) {
+            input.touch(down, horizontal, vertical);
+            postInput();
+        }
     }
     @Override boolean nativeInstall(byte[] archive) {
         if (!ready || parked || archive.length < 4 || archive.length > 8 * 1024 * 1024) return false;
@@ -453,6 +481,10 @@ final class QemuEngine extends FirmwareEngine {
     @Override public void close() {
         if (closed) return;
         closed = true; ready = false;
+        input.close();
+        if (foreground != null) {
+            foreground.close();
+        }
         synchronized (displayGate) { displayGate.notifyAll(); }
         if (child != null) child.destroyForcibly();
         for (Closeable stream : new Closeable[]{display, rpc, monitor}) if (stream != null) try { stream.close(); } catch (IOException ignored) {}

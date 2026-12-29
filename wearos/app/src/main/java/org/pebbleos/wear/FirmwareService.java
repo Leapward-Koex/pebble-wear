@@ -79,8 +79,25 @@ public final class FirmwareService extends Service implements NativeEngine.Event
             frameInterval=Math.max(RenderPolicy.MIN_INTERVAL_MS,Math.min(1000,milliseconds)); engine.frameInterval(frameInterval);
         }); }
         @Override public void acknowledge(long value) { main.post(() -> { if (value == generation) { outstanding = false; publish(); } }); }
-        @Override public void key(int key, boolean down) { if (key >= 0 && key <= 3) input.execute(() -> engine.nativeKey(key, down)); }
-        @Override public void touch(boolean down, int x, int y) { input.execute(() -> engine.nativeTouch(down, Math.max(0, Math.min(259,x)), Math.max(0, Math.min(259,y)))); }
+        @Override public void key(int key, boolean down) {
+            if (key < 0 || key > 3) {
+                return;
+            }
+            if (BuildConfig.FULL_EMULATION) {
+                engine.nativeKey(key, down);
+            } else {
+                input.execute(() -> engine.nativeKey(key, down));
+            }
+        }
+        @Override public void touch(boolean down, int horizontal, int vertical) {
+            int clampedHorizontal = Math.max(0, Math.min(259, horizontal));
+            int clampedVertical = Math.max(0, Math.min(259, vertical));
+            if (BuildConfig.FULL_EMULATION) {
+                engine.nativeTouch(down, clampedHorizontal, clampedVertical);
+            } else {
+                input.execute(() -> engine.nativeTouch(down, clampedHorizontal, clampedVertical));
+            }
+        }
         @Override public void capabilities(int flags) { engine.nativeCapabilities(flags); }
         @Override public void accel(long time, int x, int y, int z, int tap) { engine.nativeAccel(time,x,y,z,tap); }
         @Override public void compass(int heading, int status) { engine.nativeCompass(heading,status); }

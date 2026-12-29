@@ -19,7 +19,13 @@ final class RuntimeBridge {
     private final Object installLock = new Object();
     private CompletableFuture<Boolean> pendingInstall;
     private final Object frameLock = new Object();
-    private final Bitmap cached = Bitmap.createBitmap(260,260,Bitmap.Config.ARGB_8888);
+    private final DisplayFrames frames = new DisplayFrames();
+    private final java.util.concurrent.atomic.AtomicBoolean redrawPosted = new java.util.concurrent.atomic.AtomicBoolean();
+    private final Runnable deliverFrame = () -> {
+        redrawPosted.set(false);
+        ambientFrame();
+        redraw();
+    };
     private final Canvas copyCanvas = new Canvas();
     private volatile IFirmware remote;
     private volatile boolean ready, parked = true;
@@ -39,6 +45,9 @@ final class RuntimeBridge {
     private volatile boolean desiredActive;
     private volatile boolean continuous;
     private volatile int epoch;
+    private int foregroundType = -1;
+    private boolean builtInApp;
+    private long foregroundRevision;
     private int capabilities, pendingSnooze = -1;
     private int[] battery;
     private long[] values, timestamps, sleep, workouts;
@@ -71,7 +80,7 @@ final class RuntimeBridge {
             if (generation != savedAmbientGeneration && ambientStore.reserveSave(now)) {
                 Bitmap image;
                 synchronized (frameLock) {
-                    image = cached.copy(Bitmap.Config.ARGB_8888, false);
+                    image = frames.latestImage().copy(Bitmap.Config.ARGB_8888, false);
                     savedAmbientGeneration = generation;
                 }
                 io.execute(() -> ambientStore.save(image));
@@ -150,7 +159,12 @@ final class RuntimeBridge {
                 context = supplied.getApplicationContext();
                 ambientStore=new AmbientFrameStore(context);
                 io.execute(()-> {Bitmap image=ambientStore.load();if(image!=null)main.post(()-> {
-                    synchronized(frameLock) { if(generation==0) {copyCanvas.setBitmap(cached);copyCanvas.drawBitmap(image,0,0,null);generation=1;} }
+                    synchronized (frameLock) {
+                        if (generation == 0) {
+                            frames.restore(image, 1);
+                            generation = 1;
+                        }
+                    }
                     image.recycle();redraw();
                 });});
                 wake = context.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Pebble:boundedEvent");
@@ -188,10 +202,14 @@ final class RuntimeBridge {
                         @Override public void frame(long version) {
                             synchronized (frameLock) {
                                 if (session != epoch || pixels == null) return;
-                                pixels.position(0); cached.copyPixelsFromBuffer(pixels); generation = ((long)session<<32) | (version & 0xffffffffL);
+                                long next = ((long) session << 32) | (version & 0xffffffffL);
+                                frames.publish(pixels, next);
+                                generation = next;
                             }
                             command(s -> s.acknowledge(version));
-                            main.post(() -> { if (session == epoch) {ambientFrame();redraw();} });
+                            if (session == epoch && redrawPosted.compareAndSet(false, true)) {
+                                main.post(deliverFrame);
+                            }
                         }
                         @Override public void state(boolean running, boolean sleeping, int process, String error) {
                             main.post(() -> {
@@ -238,6 +256,11 @@ final class RuntimeBridge {
     }
     private void releaseConnection() {
         warmResumeStarted = -1;
+        foregroundType = -1;
+        builtInApp = false;
+        foregroundRevision++;
+        main.removeCallbacks(deliverFrame);
+        redrawPosted.set(false);
         cancelIdleWatchface();
         endAmbient(false);
         synchronized (installLock) { if (pendingInstall != null) pendingInstall.complete(false); }
@@ -307,9 +330,25 @@ final class RuntimeBridge {
         lease.close();
     }
     void crashForTest() { command(IFirmware::terminate); }
+    long foregroundRevision() {
+        return foregroundRevision;
+    }
+
+    boolean canOpenMenu(boolean nearCenter) {
+        return ready && (foregroundType == 1 || (foregroundType < 0 && nearCenter));
+    }
+
+    boolean systemMenu() {
+        return builtInApp && foregroundType == 0;
+    }
+
     private void onHostRequest(int session, int kind, int value) {
         main.post(() -> {
             if (session != epoch) return;
+            if (kind == GuestForeground.EVENT) {
+                foregroundType = value;
+                return;
+            }
             if (kind == 30) {
                 if (value == idleWatchfaceToken) finishIdleWatchface(true, false);
                 return;
@@ -326,7 +365,16 @@ final class RuntimeBridge {
             if (kind == 28) { context.getSharedPreferences("runtime",0).edit().putInt("worker",value).apply(); return; }
             if (kind == 26) { backgroundDeadline = value; refreshBackground(); return; }
             if (kind == 25) { context.getSharedPreferences("runtime",0).edit().remove("lastApp").apply(); return; }
-            if (kind == 22) { if (hardware != null) hardware.ownerChanged(); context.getSharedPreferences("runtime",0).edit().putInt("lastApp",value).apply(); return; }
+            if (kind == 22) {
+                foregroundRevision++;
+                foregroundType = -1;
+                builtInApp = value == -1;
+                if (hardware != null) {
+                    hardware.ownerChanged();
+                }
+                context.getSharedPreferences("runtime",0).edit().putInt("lastApp",value).apply();
+                return;
+            }
             if (kind >= 10 && kind <= 12) {
                 AlarmBridge.schedule(context, kind, value);
                 if ((kind == 10 || kind == 12) && value > System.currentTimeMillis() / 1000) {
@@ -528,9 +576,22 @@ final class RuntimeBridge {
             command(s -> s.snapshot(battery,values,timestamps,offset,clock24)); });
     }
     long nativeCopyFrame(Bitmap destination) { return copyFrame(destination,-1); }
+    long frameGeneration() {
+        return generation;
+    }
+
+    DisplayFrames.Frame presentFrame() {
+        synchronized (frameLock) {
+            return frames.present();
+        }
+    }
+
     long copyFrame(Bitmap destination,long previous) {
         synchronized(frameLock) {
-            if(previous!=generation) {copyCanvas.setBitmap(destination);copyCanvas.drawBitmap(cached,0,0,null);}
+            if (previous != generation) {
+                copyCanvas.setBitmap(destination);
+                copyCanvas.drawBitmap(frames.latestImage(), 0, 0, null);
+            }
             return generation;
         }
     }

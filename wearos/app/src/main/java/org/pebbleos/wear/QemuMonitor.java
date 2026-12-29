@@ -8,7 +8,8 @@ import java.nio.charset.StandardCharsets;
 import org.json.*;
 
 /** QMP over an app-private Unix socket. Commands have bounded replies. */
-final class QemuMonitor implements Closeable {
+final class QemuMonitor implements Closeable, QemuInput.Sink {
+    private static final String[] KEY_CODES = {"left", "up", "right", "down"};
     private final LocalSocket socket;
     private final BufferedReader input;
     private final Writer output;
@@ -47,15 +48,40 @@ final class QemuMonitor implements Closeable {
             int id = ++sequence;
             JSONObject request = new JSONObject().put("execute", command).put("id", id);
             if (arguments != null) request.put("arguments", arguments);
-            output.write(request + "\n"); output.flush();
-            for (int i = 0; i < 128; i++) {
-                JSONObject reply = read();
-                if (reply.optInt("id", -1) != id) continue;
-                if (reply.has("error")) throw new IOException(reply.getJSONObject("error").optString("desc", command));
-                return reply;
-            }
-            throw new IOException("Too many QMP events");
+            output.write(request + "\n");
+            return reply(command, id);
         } catch (JSONException e) { throw new IOException(e); }
+    }
+    @Override public synchronized void key(int key, boolean down) throws IOException {
+        int requestId = ++sequence;
+        output.write("{\"execute\":\"input-send-event\",\"id\":" + requestId +
+                ",\"arguments\":{\"events\":[{\"type\":\"key\",\"data\":{\"down\":" + down +
+                ",\"key\":{\"type\":\"qcode\",\"data\":\"" + KEY_CODES[key] + "\"}}}]}}\n");
+        reply("input-send-event", requestId);
+    }
+    @Override public synchronized void touch(boolean down, int horizontal, int vertical) throws IOException {
+        int requestId = ++sequence;
+        output.write("{\"execute\":\"input-send-event\",\"id\":" + requestId +
+                ",\"arguments\":{\"events\":[{\"type\":\"abs\",\"data\":{\"axis\":\"x\",\"value\":" +
+                horizontal * 32767 / 259 + "}},{\"type\":\"abs\",\"data\":{\"axis\":\"y\",\"value\":" +
+                vertical * 32767 / 259 + "}},{\"type\":\"btn\",\"data\":{\"button\":\"left\",\"down\":" +
+                down + "}}]}}\n");
+        reply("input-send-event", requestId);
+    }
+    private JSONObject reply(String command, int requestId) throws IOException {
+        output.flush();
+        for (int attempt = 0; attempt < 128; attempt++) {
+            JSONObject response = read();
+            if (response.optInt("id", -1) != requestId) {
+                continue;
+            }
+            if (response.has("error")) {
+                JSONObject error = response.optJSONObject("error");
+                throw new IOException(error == null ? command : error.optString("desc", command));
+            }
+            return response;
+        }
+        throw new IOException("Too many QMP events");
     }
     @Override public void close() throws IOException { socket.close(); }
 }

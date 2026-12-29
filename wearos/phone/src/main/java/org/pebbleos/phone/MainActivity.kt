@@ -570,7 +570,7 @@ class MainActivity : FragmentActivity() {
                 }
             }, 8)
             if (touchOnly) {
-                copy("Press Back to go back in Pebble. Home can also go back when Pebble Full is your launcher. Swipe up with two fingers for Wear OS apps.")
+                copy("Hold the centre of the watch face to open the Pebble menu. Hold Back for your Pebble shortcut (Quiet Time by default). Swipe up with two fingers for Wear OS apps.")
                 copy("Turn this off for older Pebble apps that need buttons.")
             }
         } else {
@@ -578,7 +578,7 @@ class MainActivity : FragmentActivity() {
         }
         appearanceSettings(options)
         section("Battery & performance")
-        val labels = arrayOf("Battery saver · up to 10 fps", "Balanced · up to 30 fps", "Smooth · up to 60 fps")
+        val labels = arrayOf("Battery saver · up to 10 fps", "Balanced · up to 30 fps", "Smooth · up to 36 fps")
         val modes = arrayOf("saver", "balanced", "smooth")
         val index = modes.indexOf(options.getString(WatchOptions.DISPLAY, WatchOptions.DEFAULT_DISPLAY)).coerceAtLeast(0)
         row("Display smoothness", labels[index]) {
@@ -788,7 +788,7 @@ class MainActivity : FragmentActivity() {
     private fun about() {
         row("Version", BuildConfig.VERSION_NAME)
         row("Project", "Unofficial fullscreen build of Pebble Wear by sidevesh. Source project: github.com/sidevesh/pebble-wear")
-        row("Using your watchface", "Tap the bottom to toggle controls. Swipe up from the bottom for Wear OS apps. With Touch only enabled in Watch behavior, swipe up with two fingers instead.")
+        row("Using your watchface", "Hold the centre of the face for the Pebble menu. Hold Back for your Pebble shortcut. Tap the bottom to toggle controls and swipe up from there for Wear OS apps. With Touch only, swipe up with two fingers instead.")
         row("App compatibility", "Choose apps that support your Pebble watch model. Apps with settings or a phone component need the official Pebble app.")
     }
     private fun toggleBridge(value: Boolean): Boolean {

@@ -1,0 +1,123 @@
+package org.pebbleos.wear;
+
+import android.annotation.TargetApi;
+import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.RuntimeShader;
+import android.graphics.Shader;
+import android.util.Half;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+
+@TargetApi(33)
+final class DisplayShader {
+    private static final String PROGRAM = """
+            uniform shader frame;
+            uniform shader axis;
+            uniform shader palette;
+            uniform float raw;
+            uniform float size;
+
+            float3 colour(float2 indices) {
+                float2 location = floor(indices * 0.25);
+                float3 pixel = floor(float3(frame.eval(location + 0.5).rgb) * 255.0 + 0.5);
+                if (raw > 0.5) {
+                    return pixel;
+                }
+                float code = dot(floor(pixel / 64.0), float3(16, 4, 1));
+                float phase = dot(indices - location * 4.0, float2(1, 4));
+                return floor(float3(palette.eval(float2(code, phase) + 0.5).rgb) * 255.0 + 0.5);
+            }
+
+            float3 blendCells(float3 first, float3 second, float2 weights) {
+                float3 grid = float3(30, 33, 33);
+                return floor(grid + (first - grid) * weights.x + (second - grid) * weights.y + 0.5);
+            }
+
+            half4 main(float2 position) {
+                float2 center = floor(position) + 0.5;
+                float2 delta = center - size * 0.5;
+                if (dot(delta, delta) > size * size * 0.25) {
+                    return half4(0, 0, 0, 1);
+                }
+                float4 horizontal = float4(axis.eval(float2(center.x, 0.5)));
+                float4 vertical = float4(axis.eval(float2(center.y, 0.5)));
+                float2 columns = horizontal.xy * 2048.0;
+                float2 rows = vertical.xy * 2048.0;
+                float3 top = blendCells(colour(float2(columns.x, rows.x)),
+                                        colour(float2(columns.y, rows.x)), horizontal.zw);
+                float3 bottom = blendCells(colour(float2(columns.x, rows.y)),
+                                           colour(float2(columns.y, rows.y)), horizontal.zw);
+                return half4(blendCells(top, bottom, vertical.zw) / 255.0, 1);
+            }
+            """;
+
+    private final RuntimeShader shader = new RuntimeShader(PROGRAM);
+    private final Paint paint = new Paint();
+    private int sourceSize;
+    private int outputSize;
+    private String mode;
+    private long generation = Long.MIN_VALUE;
+
+    DisplayShader(int[] palette) {
+        shader.setFloatUniform("raw", palette == null ? 1f : 0f);
+        Bitmap colours = palette == null ? Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+                : Bitmap.createBitmap(palette, 64, 16, Bitmap.Config.ARGB_8888);
+        shader.setInputBuffer("palette", nearest(colours));
+        paint.setShader(shader);
+    }
+
+    private static BitmapShader nearest(Bitmap bitmap) {
+        BitmapShader sampler = new BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        sampler.setFilterMode(BitmapShader.FILTER_MODE_NEAREST);
+        return sampler;
+    }
+
+    // A half float stores the guest coordinate and two dither phase bits exactly.
+    private static short coordinate(int source, int[] samples) {
+        int guest = samples == null ? source : samples[source] % 260;
+        return Half.toHalf((guest * 4 + (source & 3)) / 2048f);
+    }
+
+    private static Bitmap axisBitmap(int side, int size, String mode, int spacing) {
+        PixelScaler.Axis axis = new PixelScaler.Axis(side, size, mode, spacing);
+        int[] samples = side == 180 ? LegacyFrame.sampleIndices() : null;
+        Bitmap bitmap = Bitmap.createBitmap(size, 1, Bitmap.Config.RGBA_F16);
+        ByteBuffer values = ByteBuffer.allocate(bitmap.getByteCount()).order(ByteOrder.nativeOrder());
+        for (int position = 0; position < size; position++) {
+            values.putShort(coordinate(axis.first[position], samples));
+            values.putShort(coordinate(axis.second[position], samples));
+            values.putShort(Half.toHalf(axis.firstWeight[position] / 256f));
+            values.putShort(Half.toHalf(axis.secondWeight[position] / 256f));
+        }
+        values.rewind();
+        bitmap.copyPixelsFromBuffer(values);
+        return bitmap;
+    }
+
+    void draw(Canvas canvas, Bitmap frame, long version, RectF display, int side, int size,
+              String scaling, int spacing) {
+        if (sourceSize != side || outputSize != size || !scaling.equals(mode)) {
+            shader.setInputBuffer("axis", nearest(axisBitmap(side, size, scaling, spacing)));
+            shader.setFloatUniform("size", size);
+            sourceSize = side;
+            outputSize = size;
+            mode = scaling;
+        }
+        if (generation != version) {
+            shader.setInputBuffer("frame", nearest(frame));
+            generation = version;
+        }
+        canvas.save();
+        try {
+            canvas.translate(display.left, display.top);
+            canvas.scale(display.width() / size, display.height() / size);
+            canvas.drawRect(0, 0, size, size, paint);
+        } finally {
+            canvas.restore();
+        }
+    }
+}

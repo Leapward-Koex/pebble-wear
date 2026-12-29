@@ -1,0 +1,59 @@
+package org.pebbleos.wear;
+
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Picture;
+import android.graphics.RectF;
+import android.os.Build;
+import java.util.Random;
+import org.junit.Test;
+import static org.junit.Assert.fail;
+import static org.junit.Assume.assumeTrue;
+
+public final class DisplayShaderTest {
+    @Test public void hardwareScalingMatchesSoftwareAcrossFrameAndGeometryChanges() {
+        assumeTrue(Build.VERSION.SDK_INT >= 33);
+        int[] pixels = new int[260 * 260];
+        Random random = new Random(751);
+        for (int index = 0; index < pixels.length; index++) {
+            pixels[index] = 0xff000000 | random.nextInt();
+        }
+        Bitmap frame = Bitmap.createBitmap(260, 260, Bitmap.Config.ARGB_8888);
+        for (String colour : new String[]{"paper", "mono", "sunlight", "raw"}) {
+            int[] palette = "raw".equals(colour) ? null : PebblePalette.create(colour);
+            DisplayShader shader = new DisplayShader(palette);
+            frame.setPixels(pixels, 0, 260, 0, 0, 260, 260);
+            check(shader, frame, pixels, palette, 1, 260, 432, "area");
+            check(shader, frame, pixels, palette, 1, 180, 360, "double");
+            for (int index = 0; index < pixels.length; index++) {
+                pixels[index] ^= 0xffffff;
+            }
+            frame.setPixels(pixels, 0, 260, 0, 0, 260, 260);
+            check(shader, frame, pixels, palette, 2, 180, 360, "double");
+            check(shader, frame, pixels, palette, 2, 260, 394, "full");
+        }
+    }
+
+    private static void check(DisplayShader shader, Bitmap frame, int[] pixels, int[] palette,
+                              long version, int side, int size, String mode) {
+        Picture picture = new Picture();
+        Canvas canvas = picture.beginRecording(size, size);
+        shader.draw(canvas, frame, version, new RectF(0, 0, size, size), side, size, mode, 6);
+        picture.endRecording();
+        Bitmap hardware = Bitmap.createBitmap(picture, size, size, Bitmap.Config.HARDWARE);
+        Bitmap result = hardware.copy(Bitmap.Config.ARGB_8888, false);
+        int[] actual = new int[size * size];
+        result.getPixels(actual, 0, size, 0, 0, size, size);
+        int[] samples = side == 180 ? LegacyFrame.sampleIndices() : null;
+        int[] expected = new PixelScaler(side, size, mode, 6).render(pixels, samples, palette);
+        for (int index = 0; index < actual.length; index++) {
+            for (int shift = 0; shift < 32; shift += 8) {
+                int difference = ((expected[index] >>> shift) & 255) - ((actual[index] >>> shift) & 255);
+                if (Math.abs(difference) > 1) {
+                    fail(mode + " at " + index + " expected " + Integer.toHexString(expected[index])
+                            + " found " + Integer.toHexString(actual[index]));
+                }
+            }
+        }
+    }
+}

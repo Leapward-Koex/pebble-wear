@@ -10,10 +10,7 @@ final class PixelScaler {
     private static final int GREEN = 0x0000ff00;
     private final int sourceSize;
     private final int outputSize;
-    private final int[] first;
-    private final int[] second;
-    private final int[] firstWeight;
-    private final int[] secondWeight;
+    private final Axis axis;
     private final int[] margin;
     private final int[] intermediate;
     private final int[] output;
@@ -25,10 +22,7 @@ final class PixelScaler {
     PixelScaler(int sourceSize, int outputSize, String scaling, int spacing) {
         this.sourceSize = sourceSize;
         this.outputSize = outputSize;
-        first = new int[outputSize];
-        second = new int[outputSize];
-        firstWeight = new int[outputSize];
-        secondWeight = new int[outputSize];
+        axis = new Axis(sourceSize, outputSize, scaling, spacing);
         margin = new int[outputSize];
         intermediate = new int[sourceSize * outputSize];
         output = new int[outputSize * outputSize];
@@ -37,36 +31,52 @@ final class PixelScaler {
         previous = new int[sourceSize * sourceSize];
         row = new int[sourceSize];
         double radius = outputSize / 2.0;
-        double step = (double) sourceSize / outputSize;
-        double fill = 1 - spacing / 100.0;
         for (int position = 0; position < outputSize; position++) {
             double distance = position + 0.5 - radius;
             margin[position] = (int) Math.ceil(radius - Math.sqrt(radius * radius - distance * distance) - 0.5);
-            double start = position * step;
-            double end = (position + 1) * step;
-            double center = (position + 0.5) * step;
-            int index = (int) start;
-            double left = Math.max(0, Math.min(end, index + fill) - start) / step;
-            double right = Math.max(0, Math.min(end, index + 1 + fill) - (index + 1)) / step;
-            double coverage = left + right;
-            if ("nearest".equals(scaling)) {
-                index = (int) center;
-                left = coverage;
-            } else if ("full".equals(scaling) || "inset".equals(scaling)) {
-                index = (int) Math.floor(center - 0.5);
-                left = coverage * (index + 1.5 - center);
+        }
+    }
+
+    static final class Axis {
+        final int[] first;
+        final int[] second;
+        final int[] firstWeight;
+        final int[] secondWeight;
+
+        Axis(int sourceSize, int outputSize, String scaling, int spacing) {
+            first = new int[outputSize];
+            second = new int[outputSize];
+            firstWeight = new int[outputSize];
+            secondWeight = new int[outputSize];
+            double step = (double) sourceSize / outputSize;
+            double fill = 1 - spacing / 100.0;
+            for (int position = 0; position < outputSize; position++) {
+                double start = position * step;
+                double end = (position + 1) * step;
+                double center = (position + 0.5) * step;
+                int index = (int) start;
+                double left = Math.max(0, Math.min(end, index + fill) - start) / step;
+                double right = Math.max(0, Math.min(end, index + 1 + fill) - (index + 1)) / step;
+                double coverage = left + right;
+                if ("nearest".equals(scaling)) {
+                    index = (int) center;
+                    left = coverage;
+                } else if ("full".equals(scaling) || "inset".equals(scaling)) {
+                    index = (int) Math.floor(center - 0.5);
+                    left = coverage * (index + 1.5 - center);
+                }
+                first[position] = Math.max(0, index);
+                second[position] = Math.min(sourceSize - 1, index + 1);
+                firstWeight[position] = (int) Math.round(UNIT * left);
+                secondWeight[position] = (int) Math.round(UNIT * coverage) - firstWeight[position];
             }
-            first[position] = Math.max(0, index);
-            second[position] = Math.min(sourceSize - 1, index + 1);
-            firstWeight[position] = (int) Math.round(UNIT * left);
-            secondWeight[position] = (int) Math.round(UNIT * coverage) - firstWeight[position];
         }
     }
 
     // Packed red and blue lanes stay separate because the three weights sum to 256.
     private int mix(int start, int end, int position) {
-        int left = firstWeight[position];
-        int right = secondWeight[position];
+        int left = axis.firstWeight[position];
+        int right = axis.secondWeight[position];
         int gap = UNIT - left - right;
         int redBlue = (start & RED_BLUE) * left + (end & RED_BLUE) * right
                 + (GRID & RED_BLUE) * gap + 0x00800080;
@@ -101,16 +111,16 @@ final class PixelScaler {
             }
             int line = sourceRow * outputSize;
             for (int column = 0; column < outputSize; column++) {
-                intermediate[line + column] = mix(row[first[column]], row[second[column]], column);
+                intermediate[line + column] = mix(row[axis.first[column]], row[axis.second[column]], column);
             }
         }
         initial = false;
         for (int position = 0; position < outputSize; position++) {
-            if (!dirty[first[position]] && !dirty[second[position]]) {
+            if (!dirty[axis.first[position]] && !dirty[axis.second[position]]) {
                 continue;
             }
-            int top = first[position] * outputSize;
-            int bottom = second[position] * outputSize;
+            int top = axis.first[position] * outputSize;
+            int bottom = axis.second[position] * outputSize;
             int target = position * outputSize;
             int end = outputSize - margin[position];
             for (int column = margin[position]; column < end; column++) {

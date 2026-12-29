@@ -11,7 +11,7 @@ import android.view.View;
 import org.pebbleos.bridge.WatchOptions;
 
 final class PebbleView extends View {
-    private final Bitmap frame = Bitmap.createBitmap(260, 260, Bitmap.Config.ARGB_8888);
+    private Bitmap frame;
     private final Paint paint = new Paint();
     private final RectF display = new RectF();
     private final DisplayRenderer renderer = new DisplayRenderer();
@@ -52,6 +52,30 @@ final class PebbleView extends View {
     private int touchPointer = -1;
     private boolean touching;
     private int touchX, touchY;
+    private final MenuPan menuPan = new MenuPan();
+    private static final long FACE_HOLD_MS = 500;
+    private float holdX, holdY;
+    private long holdRevision;
+    private boolean holdPending;
+    private boolean holdNearCenter;
+    private final Runnable openPebbleMenu = () -> {
+        RuntimeBridge bridge = RuntimeBridge.INSTANCE;
+        if (!holdPending || !touching || hidden || ambient || !hasWindowFocus()
+                || bridge.foregroundRevision() != holdRevision || !bridge.canOpenMenu(holdNearCenter)) {
+            holdPending = false;
+            return;
+        }
+        releaseInput();
+        bridge.key(2, true);
+        bridge.key(2, false);
+    };
+
+    void cancelFaceHold() {
+        if (holdPending) {
+            holdPending = false;
+            removeCallbacks(openPebbleMenu);
+        }
+    }
     private final Runnable openWearApps;
     private boolean touchOnly;
     private boolean multipleFingers;
@@ -154,10 +178,8 @@ final class PebbleView extends View {
     }
     void newFrame() {
         RuntimeBridge bridge = RuntimeBridge.INSTANCE;
-        long previous = frameGeneration;
-        frameGeneration = bridge.copyFrame(frame, previous);
         String status = bridge.nativeReady() ? null : bridge.status();
-        if (frameGeneration != previous || (!ambient && !java.util.Objects.equals(status, lastStatus))) {
+        if (bridge.frameGeneration() != frameGeneration || (!ambient && !java.util.Objects.equals(status, lastStatus))) {
             postInvalidateOnAnimation();
         }
     }
@@ -217,6 +239,9 @@ final class PebbleView extends View {
             return;
         }
         lastStatus = null;
+        DisplayFrames.Frame latest = RuntimeBridge.INSTANCE.presentFrame();
+        frame = latest.image;
+        frameGeneration = latest.version;
         if (ambient) {
             int shift = (int)((System.currentTimeMillis() / 60000) % 7) - 3;
             // A three-pixel shift on both axes needs five pixels of radial clearance.
@@ -291,6 +316,10 @@ final class PebbleView extends View {
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (ambient || hidden) return false;
         int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_CANCEL
+                || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+            cancelFaceHold();
+        }
         if (touchOnly && handleAppGesture(event)) {
             return true;
         }
@@ -325,7 +354,7 @@ final class PebbleView extends View {
             return true;
         }
         if (display.isEmpty()) return true;
-        if (!touchOnly) {
+        if (!touchOnly && action != MotionEvent.ACTION_MOVE) {
             invalidate();
         }
         int index = event.getActionIndex(), pointer = event.getPointerId(index);
@@ -350,6 +379,16 @@ final class PebbleView extends View {
                     touchPointer = pointer;
                     touching = true;
                     touchX = touchY = -1;
+                    RuntimeBridge bridge = RuntimeBridge.INSTANCE;
+                    float centerRadius = display.width() * .25f;
+                    holdNearCenter = dx * dx + dy * dy <= centerRadius * centerRadius;
+                    if (action == MotionEvent.ACTION_DOWN && bridge.canOpenMenu(holdNearCenter)) {
+                        holdX = x;
+                        holdY = y;
+                        holdRevision = bridge.foregroundRevision();
+                        holdPending = true;
+                        postDelayed(openPebbleMenu, FACE_HOLD_MS);
+                    }
                 }
                 break;
             case MotionEvent.ACTION_UP:
@@ -358,7 +397,7 @@ final class PebbleView extends View {
                 keys.delete(pointer);
                 if (released >= 0 && keys.indexOfValue(released) < 0) RuntimeBridge.INSTANCE.key(released, false);
                 if (pointer == touchPointer) {
-                    if (touchOnly) {
+                    if (touchOnly || RuntimeBridge.INSTANCE.systemMenu()) {
                         updateTouch(event, index);
                     }
                     RuntimeBridge.INSTANCE.touch(false, touchX, touchY); touchPointer = -1; touching = false;
@@ -376,8 +415,31 @@ final class PebbleView extends View {
     }
 
     private void updateTouch(MotionEvent event, int touchIndex) {
-        int nextX = Math.max(0, Math.min(259, (int)((event.getX(touchIndex) - display.left) * 260 / display.width())));
-        int nextY = Math.max(0, Math.min(259, (int)((event.getY(touchIndex) - display.top) * 260 / display.height())));
+        float horizontal = event.getX(touchIndex);
+        float vertical = event.getY(touchIndex);
+        if (holdPending) {
+            float deltaX = horizontal - holdX;
+            float deltaY = vertical - holdY;
+            float slop = display.width() * .03f;
+            if (deltaX * deltaX + deltaY * deltaY > slop * slop) {
+                cancelFaceHold();
+            }
+        }
+        int nextX = Math.max(0, Math.min(259, (int)((horizontal - display.left) * 260 / display.width())));
+        int nextY = Math.max(0, Math.min(259, (int)((vertical - display.top) * 260 / display.height())));
+        if (touchY == -1) {
+            menuPan.begin(RuntimeBridge.INSTANCE.systemMenu(), nextX, nextY);
+        } else {
+            int anchor = menuPan.move(nextX, nextY);
+            if (anchor >= 0) {
+                sendTouch(nextX, anchor);
+            }
+            nextY = menuPan.adjusted(nextY);
+        }
+        sendTouch(nextX, nextY);
+    }
+
+    private void sendTouch(int nextX, int nextY) {
         if (nextX != touchX || nextY != touchY) {
             touchX = nextX;
             touchY = nextY;
@@ -409,11 +471,20 @@ final class PebbleView extends View {
     @Override public boolean performClick() { super.performClick(); return true; }
 
     void releaseInput() {
+        cancelFaceHold();
         bottomGesture = false;
         multipleFingers = false;
         firstFinger = -1;
-        for (int i = 0; i < keys.size(); i++) RuntimeBridge.INSTANCE.key(keys.valueAt(i), false);
-        keys.clear(); touchPointer = -1;
-        if (touching) { RuntimeBridge.INSTANCE.touch(false, touchX, touchY); touching = false; }
+        for (int key = 0; key < 4; key++) {
+            if (keys.indexOfValue(key) >= 0) {
+                RuntimeBridge.INSTANCE.key(key, false);
+            }
+        }
+        keys.clear();
+        touchPointer = -1;
+        if (touching) {
+            RuntimeBridge.INSTANCE.touch(false, touchX, touchY);
+            touching = false;
+        }
     }
 }
