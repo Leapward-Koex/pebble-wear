@@ -11,6 +11,7 @@ public final class BootReceiver extends BroadcastReceiver {
             return;
         }
         if (!Intent.ACTION_BOOT_COMPLETED.equals(action) && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) return;
+        WatchUpdates.cleanInstalled(context);
         AlarmBridge.restore(context);
         RuntimeService.advertise(context,RuntimeService.enabled(context));
         RuntimeService.startIfEnabled(context);

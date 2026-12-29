@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:name="android.hardware.type.watch" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
@@ -50,6 +51,7 @@
                 <action android:name="com.google.android.gms.wearable.CHANNEL_EVENT" />
                 <data android:scheme="wear" android:host="*" android:path="/pebble/protocol/v2" />
                 <data android:scheme="wear" android:host="*" android:path="/pebble/install/v2" />
+                <data android:scheme="wear" android:host="*" android:path="/pebble/update/v1" />
             </intent-filter>
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
@@ -70,6 +72,9 @@
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
+        <receiver android:name=".WatchInstaller$ResultReceiver" android:exported="false" />
+        <activity android:name=".WatchUpdateActivity" android:exported="false"
+            android:excludeFromRecents="true" android:launchMode="singleTop" />
         <activity android:name=".WatchAccessActivity" android:exported="false" />
         <activity android:name=".WearAppsActivity" android:exported="false" />
         <activity android:name=".MainActivity" android:exported="true"

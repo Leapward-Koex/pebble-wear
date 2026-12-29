@@ -119,7 +119,7 @@ jobs:
             version_name=$RELEASE_TAG
             if [[ "$RELEASE_TAG" == v[0-9]* ]]; then version_name=${RELEASE_TAG#v}; fi
             ./wearos/gradlew -p wearos --no-daemon :app:assembleRelease :phone:assembleRelease \
-              "-PpebbleVersionName=$version_name" "-PpebbleVersionCode=$((16 + GITHUB_RUN_NUMBER))"
+              "-PpebbleVersionName=$version_name" "-PpebbleVersionCode=$((22 + GITHUB_RUN_NUMBER))"
             cp wearos/app/build/outputs/apk/release/app-release-unsigned.apk apks/watch.apk
             cp wearos/phone/build/outputs/apk/release/phone-release-unsigned.apk apks/phone.apk
           else
@@ -175,7 +175,13 @@ jobs:
           printf '%s' "$SIGNING_KEYSTORE" | base64 --decode > "$key"
           mkdir -p signed
           for device in watch phone; do
-            "$tools/zipalign" -P 16 -f 4 "unsigned/$device.apk" "$RUNNER_TEMP/$device-aligned.apk"
+            input="unsigned/$device.apk"
+            if [[ "$device" == phone ]]; then
+              python3 tools/wearos/bundle_watch.py --tools "$tools" --watch signed/pebble-wear-watch.apk \
+                --phone "$input" --output "$RUNNER_TEMP/phone-bundled.apk"
+              input="$RUNNER_TEMP/phone-bundled.apk"
+            fi
+            "$tools/zipalign" -P 16 -f 4 "$input" "$RUNNER_TEMP/$device-aligned.apk"
             "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias pebble-wear \
               --ks-pass env:SIGNING_PASSWORD --out "signed/pebble-wear-$device.apk" "$RUNNER_TEMP/$device-aligned.apk"
             "$tools/apksigner" verify "signed/pebble-wear-$device.apk"

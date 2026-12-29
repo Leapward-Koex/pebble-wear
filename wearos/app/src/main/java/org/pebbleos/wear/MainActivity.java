@@ -81,6 +81,9 @@ public final class MainActivity extends FragmentActivity
         }
     }
     private final SharedPreferences.OnSharedPreferenceChangeListener displayOptionsChanged = (preferences, key) -> {
+        if (WatchOptions.REVIEW_UPDATE.equals(key) && preferences.getBoolean(key, false)) {
+            postPermissionPrompt();
+        }
         if (key == null || WatchOptions.SCALING.equals(key) || WatchOptions.COLOUR.equals(key)
                 || WatchOptions.SPACING.equals(key)) {
             applyDisplayOptions();
@@ -218,6 +221,11 @@ public final class MainActivity extends FragmentActivity
     private void showPendingPermission() {
         if (!resumed || screen != Screen.INTERACTIVE || permissionInProgress || accessOpening || !hasWindowFocus() || isFinishing()
                 || getIntent().getBooleanExtra("alarm", false)) return;
+        if (!guideShowing && WatchUpdates.takeReview(this)) {
+            accessOpening = true;
+            startActivity(new Intent(this, WatchUpdateActivity.class));
+            return;
+        }
         if (showControlsGuide()) return;
         if (view != null && !RuntimeBridge.INSTANCE.recoveryBlocked()) {
             WatchPermissions.queue(this, WatchPermissions.ACTIVITY);

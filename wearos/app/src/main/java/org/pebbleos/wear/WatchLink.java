@@ -5,6 +5,7 @@ import com.google.android.gms.tasks.Tasks;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.wearable.*;
 import org.pebbleos.bridge.WatchOptions;
+import org.pebbleos.bridge.UpdateWire;
 import org.pebbleos.bridge.Wire;
 import java.io.*;
 import java.net.Socket;
@@ -42,6 +43,7 @@ public final class WatchLink extends WearableListenerService {
                 if (enabled) WatchPermissions.queue(context, WatchPermissions.NOTIFICATIONS);
             }
             case WatchOptions.REVIEW_PERMISSIONS -> WatchPermissions.queue(context, WatchPermissions.REVIEW);
+            case WatchOptions.REVIEW_UPDATE -> WatchUpdates.requestReview(context);
             case WatchOptions.DISPLAY -> {
                 String mode = request.getString(WatchOptions.DISPLAY);
                 if (!WatchOptions.validDisplay(mode)) throw new IllegalArgumentException("Unknown display mode");
@@ -93,6 +95,9 @@ public final class WatchLink extends WearableListenerService {
             default -> throw new IllegalArgumentException("Unknown watch option");
         }
         DataMap reply = new DataMap();
+        reply.putInt(WatchOptions.WATCH_VERSION_CODE, BuildConfig.VERSION_CODE);
+        reply.putString(WatchOptions.WATCH_VERSION_NAME, BuildConfig.VERSION_NAME);
+        reply.putInt(WatchOptions.STAGED_VERSION_CODE, WatchUpdates.stagedVersion(context));
         reply.putString(WatchOptions.DISPLAY, prefs.getString(WatchOptions.DISPLAY, RenderPolicy.DEFAULT_MODE));
         reply.putString(WatchOptions.SCALING, prefs.getString(WatchOptions.SCALING, WatchOptions.DEFAULT_SCALING));
         reply.putString(WatchOptions.COLOUR, prefs.getString(WatchOptions.COLOUR, WatchOptions.DEFAULT_COLOUR));
@@ -142,6 +147,10 @@ public final class WatchLink extends WearableListenerService {
         }
     }
     @Override public void onChannelOpened(ChannelClient.Channel channel) {
+        if (UpdateWire.PATH.equals(channel.getPath())) {
+            WatchUpdates.receive(getApplicationContext(), channel, io);
+            return;
+        }
         if (Wire.INSTALL_PATH.equals(channel.getPath()) && RuntimeService.enabled(this)) {
             if (importing.compareAndSet(false,true)) io.execute(() -> install(channel));
             else Wearable.getChannelClient(this).close(channel);

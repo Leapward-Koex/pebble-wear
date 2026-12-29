@@ -5,6 +5,10 @@ public final class WatchOptions {
     public static final String CAPABILITY = "pebble_watch_options";
     public static final String PATH = "/pebble/options/v1";
     public static final String COMMAND = "command";
+    public static final String WATCH_VERSION_CODE = "watchVersionCode";
+    public static final String WATCH_VERSION_NAME = "watchVersionName";
+    public static final String STAGED_VERSION_CODE = "stagedVersionCode";
+    public static final String REVIEW_UPDATE = "reviewUpdate";
     public static final String DISPLAY = "renderMode";
     public static final String SCALING = "scaling";
     public static final String COLOUR = "colour";

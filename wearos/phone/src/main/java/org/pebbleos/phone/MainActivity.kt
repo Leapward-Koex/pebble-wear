@@ -12,8 +12,10 @@ import android.widget.*
 import androidx.fragment.app.FragmentActivity
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import com.google.android.gms.wearable.*
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.CancellationException
@@ -35,6 +37,10 @@ class MainActivity : FragmentActivity() {
     private var findingWatch = false
     private var updatingWatch = false
     private var watchOptions: DataMap? = null
+    private val watchUpdater by lazy { ViewModelProvider(this)[WatchUpdater::class.java] }
+    private var updateObserver: Job? = null
+    private var progressLabel: TextView? = null
+    private var progressBar: ProgressBar? = null
     private var waitingForShizuku = false
     private var registeringWatch = false
     private val shizukuPermissionRequest = 43
@@ -87,6 +93,9 @@ class MainActivity : FragmentActivity() {
         super.onResume(); prefs.registerOnSharedPreferenceChangeListener(bridgeChanges)
         RelayService.restoreIfEnabled(this)
         connection?.text = connectionStatus()
+        if (page == "Update") {
+            observeUpdate()
+        }
         if (page in listOf("Overview", "Setup", "Shizuku", "Computer")) render()
         if (page == "Shizuku" && waitingForShizuku && Shizuku.pingBinder() &&
             runCatching { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
@@ -95,7 +104,11 @@ class MainActivity : FragmentActivity() {
             registerThroughShizuku()
         }
     }
-    override fun onPause() { prefs.unregisterOnSharedPreferenceChangeListener(bridgeChanges); super.onPause() }
+    override fun onPause() {
+        stopObservingUpdate()
+        prefs.unregisterOnSharedPreferenceChangeListener(bridgeChanges)
+        super.onPause()
+    }
     override fun onDestroy() {
         Shizuku.removeBinderReceivedListener(shizukuReady)
         Shizuku.removeBinderDeadListener(shizukuDisconnected)
@@ -125,7 +138,7 @@ class MainActivity : FragmentActivity() {
                     "Overview" -> finish()
                     "Computer" -> navigate("Shizuku")
                     "Shizuku" -> navigate("Setup")
-                    "About", "Watch" -> navigate("Settings")
+                    "About", "Watch", "Update" -> navigate("Settings")
                     else -> navigate("Overview")
                 }
             }
@@ -136,11 +149,13 @@ class MainActivity : FragmentActivity() {
         root.removeAllViews()
         status = null
         connection = null
+        progressLabel = null
+        progressBar = null
         val back = when (page) {
             "Computer" -> "Shizuku"
             "Shizuku" -> "Setup"
             "Setup" -> "Overview"
-            "Watch", "About" -> "Settings"
+            "Watch", "About", "Update" -> "Settings"
             else -> null
         }
         root.addView(topBar(back))
@@ -160,6 +175,7 @@ class MainActivity : FragmentActivity() {
             "Shizuku" -> "Connect to Pebble"
             "Computer" -> "Set up with a computer"
             "Watch" -> "Watch behavior"
+            "Update" -> "Watch update"
             else -> null
         }
         if (heading != null) add(body, title(this, heading, 33, INK), 10)
@@ -177,6 +193,7 @@ class MainActivity : FragmentActivity() {
             "Health" -> health()
             "Settings" -> settings()
             "Watch" -> watchSettings()
+            "Update" -> watchUpdate()
             "About" -> about()
             else -> overview()
         }
@@ -225,9 +242,17 @@ class MainActivity : FragmentActivity() {
     }
     private fun copy(value: String) { add(body, text(this, value, 16, MUTED), 16) }
     private fun navigate(next: String) {
+        if (page == "Update" && next != page) {
+            stopObservingUpdate()
+            watchUpdater.cancel()
+        }
         page = next
         message = ""
         if (next == "Watch") watchOptions = null
+        if (next == "Update" && prefs.contains("watch")) {
+            observeUpdate()
+            return
+        }
         render()
         if (next == "Watch") updateWatch()
     }
@@ -422,6 +447,7 @@ class MainActivity : FragmentActivity() {
             add(body, toggle(this, "Phone connection", if (relay) "On" else "Off", relay) { setPhoneConnection(!relay) }, 8)
         }
         row("Watch behavior", "Scaling, colour, pixel spacing, always-on display and background activity.") { navigate("Watch") }
+        row("Watch update", "Check the installed version and send an update from this phone.") { navigate("Update") }
         section("Help")
         if (watchName != null) row("Pebble connection setup", "Review the steps for linking the official Pebble app.") { navigate("Setup") }
         if (prefs.getBoolean("pebbleAdded", false)) {
@@ -429,6 +455,96 @@ class MainActivity : FragmentActivity() {
         }
         row("About Pebble Full", "Version and compatibility.") { navigate("About") }
     }
+    private fun observeUpdate() {
+        val node = prefs.getString("watch", null) ?: return
+        updateObserver?.cancel()
+        watchUpdater.open(node)
+        updateObserver = lifecycleScope.launch {
+            watchUpdater.state.collect { state ->
+                if (state.progress != null && progressLabel != null) {
+                    showUpdateProgress(state.progress)
+                } else {
+                    render()
+                }
+            }
+        }
+    }
+
+    private fun stopObservingUpdate() {
+        if (updateObserver != null) {
+            updateObserver?.cancel()
+            updateObserver = null
+            watchUpdater.hide()
+        }
+    }
+
+    private fun showUpdateProgress(percent: Int) {
+        progressBar?.progress = percent
+        progressLabel?.text = if (percent == 100) {
+            "Sent 100% · Waiting for the watch to verify the update…"
+        } else {
+            "Sending update · $percent%"
+        }
+    }
+
+    private fun watchUpdate() {
+        if (!prefs.contains("watch")) {
+            copy("Select a watch to check for updates. The Pebble phone connection can stay off.")
+            action("Find my watch", true, ::chooseWatch)
+            return
+        }
+        val state = watchUpdater.state.value
+        val watchName = prefs.getString("watchName", null).orEmpty().ifBlank { "Your watch" }
+        val installed = state.installed
+        val version = when {
+            installed == null -> "Version unavailable"
+            installed <= 0 -> "Version unknown"
+            state.versionName.isBlank() -> "Build $installed"
+            else -> "${state.versionName} (build $installed)"
+        }
+        row(watchName, version)
+        if (state.bundled) {
+            row("Included with this phone app", "${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})")
+        }
+        if (state.notice.isNotBlank()) {
+            report(state.notice)
+        } else {
+            message = ""
+            status?.visibility = View.GONE
+        }
+        when {
+            state.progress != null -> {
+                progressLabel = title(this, "", 17, INK)
+                progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+                add(body, progressLabel, 6)
+                add(body, progressBar, 12)
+                showUpdateProgress(state.progress)
+                copy("Keep both devices nearby and stay on this page. If interrupted, tap Update watch to resume.")
+                action("Cancel transfer", false, watchUpdater::cancel)
+                return
+            }
+            state.checking -> {
+                copy("Checking your watch…")
+                return
+            }
+            installed == null -> copy("The watch needs to be connected to this phone through Wear OS.")
+            installed <= 0 -> copy("This watch app predates phone updates. Sideload the latest Pebble Full watch APK once, then refresh here. Future updates can be sent from this phone.")
+            installed == BuildConfig.VERSION_CODE -> copy("Your watch is up to date. It confirmed the installed version.")
+            installed > BuildConfig.VERSION_CODE -> copy("Your watch already has a newer version of Pebble Full.")
+            state.awaitingApproval -> {
+                section("Waiting for approval")
+                copy("Open Pebble Full on your watch and approve the installation. Once it finishes, refresh to confirm the installed version.")
+                action("Show on watch", true) { watchUpdater.refresh(review = true) }
+            }
+            state.canSend -> {
+                copy("Send the update from this phone, then approve installation on your watch. Open Pebble Full on the watch if the prompt doesn’t appear.")
+                action("Update watch", true, watchUpdater::send)
+            }
+            else -> copy("This phone app doesn’t include a watch update. Install a version that includes the watch APK.")
+        }
+        action("Refresh") { watchUpdater.refresh() }
+    }
+
     private fun watchSettings() {
         val options = watchOptions
         if (!prefs.contains("watch")) {
@@ -598,15 +714,6 @@ class MainActivity : FragmentActivity() {
             .setPositiveButton("Continue") { _, _ -> updateWatch(command, success) }.show()
     }
 
-    private suspend fun watchRequest(node: String, command: String, configure: DataMap.() -> Unit = {}): DataMap {
-        val request = DataMap().apply {
-            putString(WatchOptions.COMMAND, command)
-            configure()
-        }
-        val reply = Wearable.getMessageClient(this).sendRequest(node, WatchOptions.PATH, request.toByteArray()).await()
-        return DataMap.fromByteArray(reply)
-    }
-
     private fun updateWatch(command: String = "read", success: String? = null, configure: DataMap.() -> Unit = {}) {
         val node = prefs.getString("watch", null) ?: run { report("Choose a watch first."); return }
         runWatchTask {
@@ -717,7 +824,7 @@ class MainActivity : FragmentActivity() {
         val previous = prefs.getString("watch", null)
         if (previous != null && previous != node.id && prefs.getBoolean("relay", false)) toggleBridge(false)
         prefs.edit().putString("watch", node.id).putString("watchName", node.displayName).apply()
-        navigate("Setup")
+        navigate(if (page == "Update") { "Update" } else { "Setup" })
     }
     private fun finishRegistration() {
         prefs.edit().putBoolean("pebbleAdded", true).apply()
