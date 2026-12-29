@@ -48,7 +48,8 @@ final class AmbientClock {
         }
     }
 
-    void draw(Canvas canvas, int width, int height, boolean lowBit, boolean showDate, boolean showBattery) {
+    void draw(Canvas canvas, int width, int height, boolean lowBit, boolean systemShift,
+              boolean showDate, boolean showBattery) {
         long now = System.currentTimeMillis();
         long currentMinute = Math.floorDiv(now, 60000L);
         if (currentMinute != minute) {
@@ -56,15 +57,15 @@ final class AmbientClock {
             minute = currentMinute;
         }
         float size = Math.min(width, height);
-        float centerX = width / 2f + Math.floorMod(minute, 7L) - 3;
-        float centerY = height / 2f + Math.floorMod(minute * 3, 7L) - 3;
+        float centerX = width / 2f + (systemShift ? 0 : Math.floorMod(minute, 7L) - 3);
+        float centerY = height / 2f + (systemShift ? 0 : Math.floorMod(minute * 3, 7L) - 3);
         paint.setAntiAlias(!lowBit);
         paint.setTypeface(digits);
-        paint.setColor(lowBit ? Color.WHITE : 0xffb8b8b8);
+        paint.setColor(Color.WHITE);
         drawLine(canvas, time, centerX, centerY - (details.isEmpty() ? 0 : size * .065f), size * .23f, size * .76f);
         if (!details.isEmpty()) {
             paint.setTypeface(Typeface.DEFAULT);
-            paint.setColor(lowBit ? Color.WHITE : 0xff919191);
+            paint.setColor(lowBit ? Color.WHITE : 0xffcccccc);
             drawLine(canvas, details, centerX, centerY + size * .135f, size * .065f, size * .72f);
         }
     }

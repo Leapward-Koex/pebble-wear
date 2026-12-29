@@ -53,6 +53,42 @@ public final class AmbientModesTest {
         return Bitmap.createBitmap(SIDE, SIDE, Bitmap.Config.ARGB_8888);
     }
 
+    @Test public void lowBitClockUsesOnlyWhiteOnBlackAndRespectsVisibility() {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var clock = image();
+        var hidden = image();
+        var restored = image();
+        instrumentation.runOnMainSync(() -> {
+            var view = new PebbleView(instrumentation.getTargetContext(), () -> {});
+            view.layout(0, 0, SIDE, SIDE);
+            view.ambientOptions(AOD_MINIMAL, true, true);
+            view.ambientCapabilities(true, true);
+            view.ambient(true);
+            render(view, clock);
+            view.hidden(true);
+            render(view, hidden);
+            view.hidden(false);
+            view.clockChanged();
+            render(view, restored);
+        });
+        assertEquals(0, litPixels(hidden));
+        assertTrue(litPixels(restored) > 0);
+        assertTrue(litPixels(clock) > 0);
+        int radius = SIDE / 2 - 10;
+        int[] row = new int[SIDE];
+        for (int vertical = 0; vertical < SIDE; vertical++) {
+            clock.getPixels(row, 0, SIDE, 0, vertical, SIDE, 1);
+            for (int horizontal = 0; horizontal < SIDE; horizontal++) {
+                if (row[horizontal] != Color.BLACK) {
+                    assertEquals(Color.WHITE, row[horizontal]);
+                    int offsetX = horizontal - SIDE / 2;
+                    int offsetY = vertical - SIDE / 2;
+                    assertTrue(offsetX * offsetX + offsetY * offsetY <= radius * radius);
+                }
+            }
+        }
+    }
+
     private static void render(PebbleView view, Bitmap image) {
         image.eraseColor(Color.MAGENTA);
         view.refreshAmbient();

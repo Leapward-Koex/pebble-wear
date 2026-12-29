@@ -24,7 +24,6 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.InputDevice;
 import android.view.Display;
-import android.view.WindowManager;
 import android.view.ViewConfiguration;
 import android.view.Gravity;
 import android.view.ViewGroup;
@@ -39,6 +38,7 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.wear.ambient.AmbientModeSupport;
 import org.pebbleos.bridge.WatchOptions;
 import org.pebbleos.bridge.ui.Ui;
+import org.pebbleos.wear.DisplayPolicy.Screen;
 import java.io.IOException;
 import java.io.FileDescriptor;
 import java.io.PrintWriter;
@@ -47,11 +47,11 @@ import java.io.PrintWriter;
 public final class MainActivity extends FragmentActivity
         implements AmbientModeSupport.AmbientCallbackProvider {
     private PebbleView view;
-    private enum Screen { INTERACTIVE, AMBIENT, HIDDEN }
+    private final DisplayPolicy displayPolicy = new DisplayPolicy();
     private Screen screen;
     private SharedPreferences runtimeOptions;
     private boolean firmwareRequested, ticksRegistered;
-    private boolean wearAmbient, homeApp, guideShowing, guidePresented, idleWatchfaceRequested, idleOnAwakeDisplay;
+    private boolean homeApp, guideShowing, guidePresented, idleWatchfaceRequested;
     private int homeKeyDown = KeyEvent.KEYCODE_UNKNOWN;
     private boolean homeKeyHeld;
     private boolean resumed;
@@ -68,14 +68,12 @@ public final class MainActivity extends FragmentActivity
     private DisplayManager displays;
     private PowerManager power;
     private int heldKeys;
-    private boolean lastPanelInteractive;
+    private final Runnable recheckDisplay = this::syncDisplay;
     private final Runnable returnToFace = () -> {
-        if (!dailyMode() || screen != Screen.INTERACTIVE || (permissionInProgress && pebbleDialog == null)) return;
-        requestIdleWatchface();
-        if (homeApp) {
-            idleOnAwakeDisplay = true;
-            syncDisplay();
+        if (!dailyMode() || screen != Screen.INTERACTIVE || (permissionInProgress && pebbleDialog == null)) {
+            return;
         }
+        requestIdleWatchface();
     };
     private void refreshAmbient() {
         if (screen == Screen.AMBIENT && view != null &&
@@ -140,10 +138,10 @@ public final class MainActivity extends FragmentActivity
     private final BroadcastReceiver screenChanges = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
-                wearAmbient = false;
-                idleOnAwakeDisplay = false;
+                onWakeSignal();
+            } else {
+                syncDisplay();
             }
-            syncDisplay();
         }
     };
     private final BroadcastReceiver visibleTicks = new BroadcastReceiver() {
@@ -172,6 +170,8 @@ public final class MainActivity extends FragmentActivity
         writer.println(prefix + "Pebble ambient: " + (screen == Screen.AMBIENT) + ", resumed: " + resumed
                 + ", screen: " + screen + ", home: " + homeApp
                 + ", aod: " + (view == null ? "unavailable" : view.ambientMode()));
+        writer.println(prefix + "Pebble display: " + panelState() + ", interactive: " + power.isInteractive()
+                + ", frame: " + RuntimeBridge.INSTANCE.frameGeneration());
     }
 
     @Override public void onCreate(Bundle state) {
@@ -354,6 +354,7 @@ public final class MainActivity extends FragmentActivity
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (focused) {
+            syncDisplay();
             restartIdleTimer();
             postPermissionPrompt();
         } else {
@@ -392,7 +393,6 @@ public final class MainActivity extends FragmentActivity
         accessOpening = false;
         RuntimeService.startIfEnabled(this);
         resumed = true;
-        idleOnAwakeDisplay = false;
         homeApp = getSystemService(RoleManager.class).isRoleHeld(RoleManager.ROLE_HOME);
         WatchPermissions.state(this).registerOnSharedPreferenceChangeListener(permissionChanges);
         runtimeOptions.registerOnSharedPreferenceChangeListener(displayOptionsChanged);
@@ -461,40 +461,53 @@ public final class MainActivity extends FragmentActivity
 
     @Override public void onUserInteraction() {
         super.onUserInteraction();
-        if (idleOnAwakeDisplay) {
-            idleOnAwakeDisplay = false;
-            syncDisplay();
+        if (resumed && screen != Screen.INTERACTIVE && power.isInteractive()) {
+            onWakeSignal();
         }
         RuntimeBridge.INSTANCE.cancelIdleWatchface();
         idleWatchfaceRequested = false;
         restartIdleTimer();
     }
 
-    private void syncDisplay() {
-        if (view == null) return;
+    private int panelState() {
         Display display = displays.getDisplay(Display.DEFAULT_DISPLAY);
-        int displayState = display == null ? Display.STATE_UNKNOWN : display.getState();
-        boolean panelInteractive = power.isInteractive() && displayState == Display.STATE_ON;
-        if (panelInteractive && !lastPanelInteractive) {
-            wearAmbient = false;
-            idleOnAwakeDisplay = false;
+        return display == null ? Display.STATE_UNKNOWN : display.getState();
+    }
+
+    private void onWakeSignal() {
+        displayHandler.removeCallbacks(recheckDisplay);
+        displayPolicy.wake();
+        syncDisplay();
+        if (view != null && screen == Screen.INTERACTIVE) {
+            view.invalidate();
         }
-        lastPanelInteractive = panelInteractive;
-        boolean displayAsleep = displayState == Display.STATE_OFF || !power.isInteractive()
-                || wearAmbient || displayState == Display.STATE_DOZE || displayState == Display.STATE_DOZE_SUSPEND;
-        if (displayAsleep) {
+    }
+
+    private void syncDisplay() {
+        if (view == null) {
+            return;
+        }
+        int displayState = panelState();
+        boolean interactive = power.isInteractive();
+        Screen next = displayPolicy.resolve(resumed, displayState, interactive, alwaysOnAllowed());
+        if (!displayPolicy.transitioning()) {
+            displayHandler.removeCallbacks(recheckDisplay);
+        } else if (!displayHandler.hasCallbacks(recheckDisplay)) {
+            int delay = displayPolicy.nextRetryMillis();
+            if (delay > 0) {
+                displayHandler.postDelayed(recheckDisplay, delay);
+            }
+        }
+        if (!interactive || displayState == Display.STATE_OFF || (resumed && next != Screen.INTERACTIVE)) {
             activeBeforePause = false;
             pendingHomeBack = false;
+            if (screen == Screen.INTERACTIVE && dailyMode()) {
+                requestIdleWatchface();
+            }
         }
-        boolean drawAmbient = displayState != Display.STATE_OFF && resumed
-                && alwaysOnAllowed(!idleOnAwakeDisplay)
-                && (idleOnAwakeDisplay || wearAmbient || displayState == Display.STATE_DOZE || displayState == Display.STATE_DOZE_SUSPEND);
-        Screen next = drawAmbient ? Screen.AMBIENT
-                : resumed && !displayAsleep && !idleOnAwakeDisplay ? Screen.INTERACTIVE : Screen.HIDDEN;
-        if (displayAsleep && dailyMode() && screen == Screen.INTERACTIVE) {
-            requestIdleWatchface();
+        if (next == screen) {
+            return;
         }
-        if (next == screen) return;
         screen = next;
         RuntimeBridge bridge = RuntimeBridge.INSTANCE;
         if (next != Screen.INTERACTIVE) {
@@ -510,9 +523,6 @@ public final class MainActivity extends FragmentActivity
         view.hidden(next == Screen.HIDDEN);
         view.ambient(next == Screen.AMBIENT);
         updateSurface();
-        WindowManager.LayoutParams window = getWindow().getAttributes();
-        window.screenBrightness = next == Screen.AMBIENT ? 0.05f : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
-        getWindow().setAttributes(window);
         restartIdleTimer();
     }
 
@@ -530,6 +540,7 @@ public final class MainActivity extends FragmentActivity
                 filter.addAction(Intent.ACTION_TIME_CHANGED);
                 filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
                 filter.addAction(Intent.ACTION_DATE_CHANGED);
+                filter.addAction(Intent.ACTION_LOCALE_CHANGED);
                 registerReceiver(visibleTicks, filter);
             } else {
                 unregisterReceiver(visibleTicks);
@@ -547,22 +558,26 @@ public final class MainActivity extends FragmentActivity
         refreshAmbient();
     }
 
-    private boolean alwaysOnAllowed(boolean fallback) {
-        try { return Settings.Global.getInt(getContentResolver(), WEAR_ALWAYS_ON, fallback ? 1 : 0) != 0; }
-        catch (SecurityException unavailable) { return fallback; }
+    private boolean alwaysOnAllowed() {
+        try {
+            return Settings.Global.getInt(getContentResolver(), WEAR_ALWAYS_ON, 1) != 0;
+        } catch (SecurityException unavailable) {
+            return true;
+        }
     }
 
     @Override public AmbientModeSupport.AmbientCallback getAmbientCallback() {
         return new AmbientModeSupport.AmbientCallback() {
             @Override public void onEnterAmbient(Bundle details) {
-                wearAmbient = true;
-                if (view != null) view.lowBit(details != null && details.getBoolean(AmbientModeSupport.EXTRA_LOWBIT_AMBIENT, false));
+                displayPolicy.enterAmbient();
+                if (view != null) {
+                    view.ambientCapabilities(details != null && details.getBoolean(AmbientModeSupport.EXTRA_LOWBIT_AMBIENT),
+                            details != null && details.getBoolean(AmbientModeSupport.EXTRA_BURN_IN_PROTECTION));
+                }
                 syncDisplay();
             }
             @Override public void onExitAmbient() {
-                wearAmbient = false;
-                if (power.isInteractive()) idleOnAwakeDisplay = false;
-                syncDisplay();
+                onWakeSignal();
             }
             @Override public void onUpdateAmbient() {
                 syncDisplay();
@@ -586,7 +601,6 @@ public final class MainActivity extends FragmentActivity
             setShowWhenLocked(alarm);
             setTurnScreenOn(alarm);
             if (alarm || Intent.ACTION_MAIN.equals(intent.getAction())) {
-                idleOnAwakeDisplay = false;
                 syncDisplay();
             }
         }

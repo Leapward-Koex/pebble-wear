@@ -22,10 +22,17 @@ final class PebbleView extends View {
     private boolean showBattery = WatchOptions.DEFAULT_AOD_BATTERY;
     private boolean hidden;
     private boolean lowBit;
-    void lowBit(boolean value) {
-        if (lowBit == value) return;
-        lowBit = value;
-        if (ambient) invalidate();
+    private boolean systemShift;
+
+    void ambientCapabilities(boolean lowBit, boolean systemShift) {
+        if (this.lowBit == lowBit && this.systemShift == systemShift) {
+            return;
+        }
+        this.lowBit = lowBit;
+        this.systemShift = systemShift;
+        if (ambient) {
+            invalidate();
+        }
     }
     private long frameGeneration=-1;
     private final RectF ambientTarget=new RectF();
@@ -166,7 +173,9 @@ final class PebbleView extends View {
 
     void clockChanged() {
         clock.reset();
-        if (ambient && !faceAmbient() && !ambientOff()) {
+        ambientMinute = Long.MIN_VALUE;
+        ambientPlacementMinute = Long.MIN_VALUE;
+        if (ambient && !ambientOff()) {
             invalidate();
         }
     }
@@ -191,6 +200,7 @@ final class PebbleView extends View {
         if (value) {
             resetControls();
             clock.reset();
+            ambientPlacementMinute = Long.MIN_VALUE;
         } else {
             ambientMinute = Long.MIN_VALUE;
         }
@@ -216,7 +226,7 @@ final class PebbleView extends View {
             return;
         }
         if (ambient && !faceAmbient()) {
-            clock.draw(canvas, getWidth(), getHeight(), lowBit, showDate, showBattery);
+            clock.draw(canvas, getWidth(), getHeight(), lowBit, systemShift, showDate, showBattery);
             return;
         }
         paint.setColor(Color.WHITE);
@@ -242,15 +252,23 @@ final class PebbleView extends View {
         DisplayFrames.Frame latest = RuntimeBridge.INSTANCE.presentFrame();
         frame = latest.image;
         frameGeneration = latest.version;
+        if (frameGeneration == 0) {
+            clock.draw(canvas, getWidth(), getHeight(), ambient && lowBit, !ambient || systemShift,
+                    showDate, showBattery);
+            return;
+        }
         if (ambient) {
-            int shift = (int)((System.currentTimeMillis() / 60000) % 7) - 3;
-            // A three-pixel shift on both axes needs five pixels of radial clearance.
-            float size = Math.max(1, Math.min(getWidth(), getHeight()) - 10);
+            int shift = systemShift ? 0 : (int) Math.floorMod(System.currentTimeMillis() / 60000L, 7L) - 3;
+            // Leave ten pixels for system burn-in protection, or five for our own diagonal shift.
+            float size = Math.max(1, Math.min(getWidth(), getHeight()) - (systemShift ? 20 : 10));
             ambientTarget.set((getWidth()-size)/2 + shift, (getHeight()-size)/2 + shift,
                 (getWidth()+size)/2 + shift, (getHeight()+size)/2 + shift);
             // Retain the actual Pebble image. Firmware sleeps between bounded captures.
+            paint.setAntiAlias(!lowBit);
             paint.setColorFilter(lowBit ? null : colorDimFilter);
-            paint.setFilterBitmap(!lowBit); canvas.drawBitmap(ambientFrame(), null, ambientTarget, paint); paint.setColorFilter(null);
+            paint.setFilterBitmap(!lowBit);
+            canvas.drawBitmap(ambientFrame(), null, ambientTarget, paint);
+            paint.setColorFilter(null);
             return;
         }
         renderer.draw(canvas, paint, frame, frameGeneration, getWidth(), getHeight(), controlsPinned(), display);
