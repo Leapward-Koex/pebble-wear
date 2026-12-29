@@ -446,7 +446,7 @@ class MainActivity : FragmentActivity() {
             val relay = prefs.getBoolean("relay", false)
             add(body, toggle(this, "Phone connection", if (relay) "On" else "Off", relay) { setPhoneConnection(!relay) }, 8)
         }
-        row("Watch behavior", "Scaling, colour, pixel spacing, always-on display and background activity.") { navigate("Watch") }
+        row("Watch behavior", "Touch controls, display appearance, always-on display and background activity.") { navigate("Watch") }
         row("Watch update", "Check the installed version and send an update from this phone.") { navigate("Update") }
         section("Help")
         if (watchName != null) row("Pebble connection setup", "Review the steps for linking the official Pebble app.") { navigate("Setup") }
@@ -555,6 +555,26 @@ class MainActivity : FragmentActivity() {
         if (options == null) {
             action("Refresh watch settings", true) { updateWatch() }
             return
+        }
+        section("Input")
+        if (options.containsKey(WatchOptions.TOUCH_ONLY)) {
+            val touchOnly = options.getBoolean(WatchOptions.TOUCH_ONLY, WatchOptions.DEFAULT_TOUCH_ONLY)
+            add(body, toggle(this, "Touch only", "Send taps and swipes across the whole face to Pebble. Disable virtual buttons and rotary scrolling.", touchOnly) {
+                val confirmation = if (touchOnly) {
+                    "Watch buttons and scrolling restored."
+                } else {
+                    "Touch only enabled."
+                }
+                updateWatch(WatchOptions.TOUCH_ONLY, confirmation) {
+                    putBoolean(WatchOptions.TOUCH_ONLY, !touchOnly)
+                }
+            }, 8)
+            if (touchOnly) {
+                copy("Press Back to go back in Pebble. Home can also go back when Pebble Full is your launcher. Swipe up with two fingers for Wear OS apps.")
+                copy("Turn this off for older Pebble apps that need buttons.")
+            }
+        } else {
+            copy("Update Pebble Full on the watch to enable Touch only.")
         }
         appearanceSettings(options)
         section("Battery & performance")
@@ -768,7 +788,7 @@ class MainActivity : FragmentActivity() {
     private fun about() {
         row("Version", BuildConfig.VERSION_NAME)
         row("Project", "Unofficial fullscreen build of Pebble Wear by sidevesh. Source project: github.com/sidevesh/pebble-wear")
-        row("Using your watchface", "Tap the bottom of the screen to toggle controls. Swipe up from the bottom for Wear OS apps. Change scaling in Watch behavior.")
+        row("Using your watchface", "Tap the bottom to toggle controls. Swipe up from the bottom for Wear OS apps. With Touch only enabled in Watch behavior, swipe up with two fingers instead.")
         row("App compatibility", "Choose apps that support your Pebble watch model. Apps with settings or a phone component need the official Pebble app.")
     }
     private fun toggleBridge(value: Boolean): Boolean {

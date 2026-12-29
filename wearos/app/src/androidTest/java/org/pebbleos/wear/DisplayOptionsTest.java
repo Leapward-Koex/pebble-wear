@@ -71,6 +71,20 @@ public final class DisplayOptionsTest {
         assertTrue(saved.getBoolean(KEEP_RUNNING));
     }
 
+    @Test public void touchOnlyIsOptInAndRejectsMalformedChanges() throws IOException {
+        var defaults = roundTrip(command("read"));
+        assertTrue(defaults.containsKey(TOUCH_ONLY));
+        assertFalse(defaults.getBoolean(TOUCH_ONLY));
+        var option = command(TOUCH_ONLY);
+        option.putBoolean(TOUCH_ONLY, true);
+        assertTrue(roundTrip(option).getBoolean(TOUCH_ONLY));
+        option.putString(TOUCH_ONLY, "false");
+        assertThrows(IllegalArgumentException.class, () -> roundTrip(option));
+        assertTrue(roundTrip(command("read")).getBoolean(TOUCH_ONLY));
+        option.putBoolean(TOUCH_ONLY, false);
+        assertFalse(roundTrip(option).getBoolean(TOUCH_ONLY));
+    }
+
     @Test public void invalidRequestsLeaveSavedOptionsIntact() throws IOException {
         context.getSharedPreferences(RuntimeService.PREFS, Context.MODE_PRIVATE).edit()
                 .putString(SCALING, "inset").putString(COLOUR, "sunlight").putInt(SPACING, 13).apply();

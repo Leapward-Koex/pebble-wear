@@ -11,7 +11,7 @@ Changing one setting leaves the other settings, frame rate and [always-on mode](
 | Direct · Area | Fills the panel and blends colours in proportion to the area each source cell covers. |
 | Direct · Nearest | Fills the panel with sharp edges. At fractional scale some rows and columns are wider than others. |
 | Fullscreen · Smooth | Scales the original 260 × 260 guest frame with bilinear filtering. |
-| Original · 82% with controls | Leaves the four controls visible around a smaller, smoothed face. |
+| Original · 82% with controls | Leaves the four controls visible around a smaller, smoothed face. [Touch only](SETUP.md#touch-only) temporarily hides them and expands this mode to fill the panel. |
 | 2× centred | Shows a detected 180 px face at 360 px. On a 480 px watch the black border is 60 px on each side. |
 | 3× cropped | Shows a detected 180 px face at 540 px. On a 480 px watch the outer 30 px on each side are clipped. |
 

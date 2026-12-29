@@ -9,6 +9,8 @@ public final class WatchOptions {
     public static final String WATCH_VERSION_NAME = "watchVersionName";
     public static final String STAGED_VERSION_CODE = "stagedVersionCode";
     public static final String REVIEW_UPDATE = "reviewUpdate";
+    public static final String TOUCH_ONLY = "touchOnly";
+    public static final boolean DEFAULT_TOUCH_ONLY = false;
     public static final String DISPLAY = "renderMode";
     public static final String SCALING = "scaling";
     public static final String COLOUR = "colour";

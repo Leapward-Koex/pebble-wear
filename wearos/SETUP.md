@@ -17,11 +17,27 @@ Open **Pebble Wear**. On watches with a **Default Home app** picker, you can mak
 
 As Home, turn the bezel or crown to scroll, press **Back** to go back, and tap the circle on the right to select. Swipe up from the bottom center for **All apps** in either launch mode. In the guide, check **Don’t show again** and tap **OK** to hide it on future launches.
 
+### Touch only
+
+With Pebble Full build 22 or newer on both devices, open **Settings → Watch behavior → Touch only** on the phone. The watch saves this setting. It starts off to preserve controls for button-based apps and watches with a crown.
+
+| Input | Touch only enabled |
+| --- | --- |
+| One finger, including the edges and bottom | PebbleOS receives the tap, drag or swipe. |
+| Two fingers swiping up | Opens the Wear OS app list. |
+| Short press of Back | Goes back in Pebble. |
+| Short press of Home | Goes back if the watch forwards the button or relaunches Pebble Full as Home while it is already active. |
+| Crown or touch bezel | Ignored in the Pebble display. |
+
+The virtual buttons and their touch targets disappear. To use a Pebble app that needs Up, Select or Down, turn **Touch only** off on the phone. Wear OS can reserve hardware shortcuts, including Home.
+
 ## On the phone
 
 1. Ensure the phone and watch are paired in Wear OS. Open Pebble Wear on both devices.
 2. In the phone companion, choose your watch and turn on the connection.
 3. Tap **Add watch to Pebble** and follow the [official app setup](MOBILE_SETUP.md) to install Pebble watchfaces and apps.
+
+For bundled Pebble Full builds, see [updating the watch from the phone](WATCH_UPDATES.md).
 
 For optional health history, choose **Health** and grant the Health Connect permissions you want. See [which health data is shared](HEALTH_MAPPING.md).
 

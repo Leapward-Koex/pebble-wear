@@ -71,9 +71,9 @@ public final class WatchLink extends WearableListenerService {
                 }
                 prefs.edit().putString(command, mode).apply();
             }
-            case WatchOptions.AOD_DATE, WatchOptions.AOD_BATTERY -> {
+            case WatchOptions.AOD_DATE, WatchOptions.AOD_BATTERY, WatchOptions.TOUCH_ONLY -> {
                 if (!(request.get(command) instanceof Boolean enabled)) {
-                    throw new IllegalArgumentException("Expected an always-on display toggle");
+                    throw new IllegalArgumentException("Expected a boolean watch setting");
                 }
                 prefs.edit().putBoolean(command, enabled).apply();
             }
@@ -98,6 +98,7 @@ public final class WatchLink extends WearableListenerService {
         reply.putInt(WatchOptions.WATCH_VERSION_CODE, BuildConfig.VERSION_CODE);
         reply.putString(WatchOptions.WATCH_VERSION_NAME, BuildConfig.VERSION_NAME);
         reply.putInt(WatchOptions.STAGED_VERSION_CODE, WatchUpdates.stagedVersion(context));
+        reply.putBoolean(WatchOptions.TOUCH_ONLY, prefs.getBoolean(WatchOptions.TOUCH_ONLY, WatchOptions.DEFAULT_TOUCH_ONLY));
         reply.putString(WatchOptions.DISPLAY, prefs.getString(WatchOptions.DISPLAY, RenderPolicy.DEFAULT_MODE));
         reply.putString(WatchOptions.SCALING, prefs.getString(WatchOptions.SCALING, WatchOptions.DEFAULT_SCALING));
         reply.putString(WatchOptions.COLOUR, prefs.getString(WatchOptions.COLOUR, WatchOptions.DEFAULT_COLOUR));

@@ -55,6 +55,9 @@ public final class MainActivity extends FragmentActivity
     private int backKeyDown = KeyEvent.KEYCODE_UNKNOWN;
     private boolean backKeyHeld;
     private boolean resumed;
+    private boolean touchOnly;
+    private boolean activeBeforePause;
+    private boolean pendingHomeBack;
     private boolean permissionInProgress;
     private boolean accessOpening;
     private Dialog pebbleDialog;
@@ -84,6 +87,9 @@ public final class MainActivity extends FragmentActivity
         if (WatchOptions.REVIEW_UPDATE.equals(key) && preferences.getBoolean(key, false)) {
             postPermissionPrompt();
         }
+        if (key == null || WatchOptions.TOUCH_ONLY.equals(key)) {
+            applyInputOptions();
+        }
         if (key == null || WatchOptions.SCALING.equals(key) || WatchOptions.COLOUR.equals(key)
                 || WatchOptions.SPACING.equals(key)) {
             applyDisplayOptions();
@@ -93,6 +99,18 @@ public final class MainActivity extends FragmentActivity
             applyAmbientOptions();
         }
     };
+    private void applyInputOptions() {
+        boolean enabled = runtimeOptions.getBoolean(WatchOptions.TOUCH_ONLY, WatchOptions.DEFAULT_TOUCH_ONLY);
+        if (touchOnly != enabled && view != null) {
+            releaseKeys();
+            touchOnly = enabled;
+            view.touchOnly(enabled);
+            if (enabled && guideShowing && pebbleDialog != null) {
+                pebbleDialog.dismiss();
+            }
+        }
+    }
+
     private void applyDisplayOptions() {
         if (view != null) {
             view.displayOptions(runtimeOptions.getString(WatchOptions.SCALING, WatchOptions.DEFAULT_SCALING),
@@ -243,6 +261,9 @@ public final class MainActivity extends FragmentActivity
     }
 
     private boolean showControlsGuide() {
+        if (touchOnly) {
+            return false;
+        }
         if (guideShowing) return true;
         if (guidePresented || view == null || RuntimeBridge.INSTANCE.recoveryBlocked()) return false;
         var prefs = getSharedPreferences("navigation", MODE_PRIVATE);
@@ -369,21 +390,38 @@ public final class MainActivity extends FragmentActivity
         homeApp = getSystemService(RoleManager.class).isRoleHeld(RoleManager.ROLE_HOME);
         WatchPermissions.state(this).registerOnSharedPreferenceChangeListener(permissionChanges);
         runtimeOptions.registerOnSharedPreferenceChangeListener(displayOptionsChanged);
+        applyInputOptions();
         applyDisplayOptions();
         applyAmbientOptions();
         boolean keepRunning = view != null && GuestSessionService.keepRunning(this);
         if (RuntimeService.enabled(this) || keepRunning) WatchPermissions.queue(this, WatchPermissions.NOTIFICATIONS);
         postPermissionPrompt();
         syncDisplay();
+        activeBeforePause = false;
+        if (pendingHomeBack) {
+            pendingHomeBack = false;
+            if (touchOnly && homeApp && canForwardInput()) {
+                press(0);
+            }
+        }
         if (keepRunning && screen == Screen.INTERACTIVE) startGuestSession();
     }
 
     @Override protected void onPause() {
+        // A Home relaunch pauses this activity before onNewIntent, even while it is on top.
+        activeBeforePause = touchOnly && homeApp && canForwardInput() && power.isInteractive()
+                && !permissionInProgress && !accessOpening && !getIntent().getBooleanExtra("alarm", false);
         resumed = false;
         WatchPermissions.state(this).unregisterOnSharedPreferenceChangeListener(permissionChanges);
         runtimeOptions.unregisterOnSharedPreferenceChangeListener(displayOptionsChanged);
         syncDisplay();
         super.onPause();
+    }
+
+    @Override protected void onStop() {
+        activeBeforePause = false;
+        pendingHomeBack = false;
+        super.onStop();
     }
 
     @Override protected void onDestroy() {
@@ -438,6 +476,10 @@ public final class MainActivity extends FragmentActivity
         lastPanelInteractive = panelInteractive;
         boolean displayAsleep = displayState == Display.STATE_OFF || !power.isInteractive()
                 || wearAmbient || displayState == Display.STATE_DOZE || displayState == Display.STATE_DOZE_SUSPEND;
+        if (displayAsleep) {
+            activeBeforePause = false;
+            pendingHomeBack = false;
+        }
         boolean drawAmbient = displayState != Display.STATE_OFF && resumed
                 && alwaysOnAllowed(!idleOnAwakeDisplay)
                 && (idleOnAwakeDisplay || wearAmbient || displayState == Display.STATE_DOZE || displayState == Display.STATE_DOZE_SUSPEND);
@@ -525,10 +567,13 @@ public final class MainActivity extends FragmentActivity
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (homeApp && canForwardInput() && hasWindowFocus()
-                && Intent.ACTION_MAIN.equals(intent.getAction())
-                && (intent.hasCategory(Intent.CATEGORY_HOME) || intent.hasCategory(Intent.CATEGORY_LAUNCHER))) {
-            press(2);
+        boolean homeIntent = homeApp && Intent.ACTION_MAIN.equals(intent.getAction())
+                && !intent.getBooleanExtra("alarm", false)
+                && (intent.hasCategory(Intent.CATEGORY_HOME) || intent.hasCategory(Intent.CATEGORY_LAUNCHER));
+        pendingHomeBack = homeIntent && touchOnly && activeBeforePause;
+        if (homeIntent && canForwardInput() && hasWindowFocus()) {
+            pendingHomeBack = false;
+            press(touchOnly ? 0 : 2);
         } else {
             setIntent(intent);
             boolean alarm = intent.getBooleanExtra("alarm", false);
@@ -560,11 +605,15 @@ public final class MainActivity extends FragmentActivity
         backKeyHeld = false;
     }
 
-    private static boolean isBackKey(int keyCode) {
-        return keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_STEM_1;
+    private boolean isBackKey(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_STEM_1
+                || (touchOnly && (keyCode == KeyEvent.KEYCODE_STEM_PRIMARY || keyCode == KeyEvent.KEYCODE_HOME));
     }
 
     private int pebbleKey(int keyCode) {
+        if (touchOnly) {
+            return -1;
+        }
         return switch (keyCode) {
             case KeyEvent.KEYCODE_DPAD_UP -> 1;
             case KeyEvent.KEYCODE_DPAD_DOWN -> 3;
@@ -577,6 +626,9 @@ public final class MainActivity extends FragmentActivity
     @Override public boolean onGenericMotionEvent(MotionEvent event) {
         if (canForwardInput() && event.getAction() == MotionEvent.ACTION_SCROLL &&
                 event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)) {
+            if (touchOnly) {
+                return true;
+            }
             float delta = event.getAxisValue(MotionEvent.AXIS_SCROLL);
             if (delta != 0) {
                 press(delta > 0 ? 1 : 3);
@@ -587,7 +639,7 @@ public final class MainActivity extends FragmentActivity
     }
 
     @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (isBackKey(keyCode) && homeApp && canForwardInput()) {
+        if (isBackKey(keyCode) && (homeApp || touchOnly) && canForwardInput()) {
             if (event.getRepeatCount() == 0) {
                 backKeyDown = keyCode;
                 backKeyHeld = false;

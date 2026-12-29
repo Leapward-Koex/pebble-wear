@@ -53,6 +53,10 @@ final class PebbleView extends View {
     private boolean touching;
     private int touchX, touchY;
     private final Runnable openWearApps;
+    private boolean touchOnly;
+    private boolean multipleFingers;
+    private int firstFinger = -1;
+    private float firstStartY, secondStartY;
     private boolean bottomGesture;
     private boolean controlsToggled;
     private boolean controlsVisible;
@@ -86,7 +90,19 @@ final class PebbleView extends View {
 
     boolean faceAmbient() { return WatchOptions.AOD_PEBBLE.equals(ambientMode); }
     private boolean controlsPinned() {
-        return renderer.inset() != controlsToggled;
+        return !touchOnly && renderer.inset() != controlsToggled;
+    }
+
+    void touchOnly(boolean enabled) {
+        if (touchOnly == enabled) {
+            return;
+        }
+        releaseInput();
+        resetControls();
+        touchOnly = enabled;
+        if (!hidden && !ambient) {
+            invalidate();
+        }
     }
 
     void displayOptions(String scaling, String colour, int spacing) {
@@ -213,7 +229,7 @@ final class PebbleView extends View {
             return;
         }
         renderer.draw(canvas, paint, frame, frameGeneration, getWidth(), getHeight(), controlsPinned(), display);
-        if (!controlsPinned() && !controlsVisible && keys.size() == 0) {
+        if (touchOnly || (!controlsPinned() && !controlsVisible && keys.size() == 0)) {
             return;
         }
         paint.setAntiAlias(true);
@@ -239,10 +255,46 @@ final class PebbleView extends View {
         paint.setStyle(Paint.Style.FILL);
     }
 
+    private boolean handleAppGesture(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            if (multipleFingers) {
+                firstFinger = -1;
+            } else {
+                releaseInput();
+                multipleFingers = true;
+                firstFinger = event.getPointerId(0);
+                firstStartY = event.getY(0);
+                secondStartY = event.getY(1);
+                swipeX = (event.getX(0) + event.getX(1)) / 2;
+            }
+        }
+        if (!multipleFingers) {
+            return false;
+        }
+        if (action == MotionEvent.ACTION_POINTER_UP && firstFinger >= 0 && event.getPointerCount() == 2) {
+            int firstIndex = event.findPointerIndex(firstFinger);
+            firstFinger = -1;
+            if (firstIndex >= 0) {
+                float rise = Math.min(firstStartY - event.getY(firstIndex), secondStartY - event.getY(1 - firstIndex));
+                float drift = Math.abs((event.getX(0) + event.getX(1)) / 2 - swipeX);
+                if (rise >= getHeight() * .14f && drift < rise) {
+                    openWearApps.run();
+                }
+            }
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            releaseInput();
+        }
+        return true;
+    }
+
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (ambient || hidden) return false;
         int action = event.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN && event.getY() >= getHeight() * .90f
+        if (touchOnly && handleAppGesture(event)) {
+            return true;
+        }
+        if (!touchOnly && action == MotionEvent.ACTION_DOWN && event.getY() >= getHeight() * .90f
                 && Math.abs(event.getX() - getWidth() / 2f) <= getWidth() * .25f) {
             bottomGesture = true;
             swipeX = event.getX();
@@ -273,7 +325,9 @@ final class PebbleView extends View {
             return true;
         }
         if (display.isEmpty()) return true;
-        invalidate();
+        if (!touchOnly) {
+            invalidate();
+        }
         int index = event.getActionIndex(), pointer = event.getPointerId(index);
         float x = event.getX(index), y = event.getY(index);
         switch (event.getActionMasked()) {
@@ -281,7 +335,7 @@ final class PebbleView extends View {
             case MotionEvent.ACTION_POINTER_DOWN:
                 float dx = x - display.centerX(), dy = y - display.centerY();
                 float controlRadius = Math.min(getWidth(), getHeight()) * .41f;
-                boolean outside = dx * dx + dy * dy > controlRadius * controlRadius;
+                boolean outside = !touchOnly && dx * dx + dy * dy > controlRadius * controlRadius;
                 int key = -1;
                 if (outside && x < getWidth() * .20f) {
                     key = 0;
@@ -292,7 +346,7 @@ final class PebbleView extends View {
                     showControlsBriefly();
                     if (keys.indexOfValue(key) < 0) RuntimeBridge.INSTANCE.key(key, true);
                     keys.put(pointer, key);
-                } else if (dx * dx + dy * dy <= display.width() * display.width() / 4 && touchPointer < 0) {
+                } else if (touchPointer < 0 && (touchOnly || dx * dx + dy * dy <= display.width() * display.width() / 4)) {
                     touchPointer = pointer;
                     touching = true;
                     touchX = touchY = -1;
@@ -304,6 +358,9 @@ final class PebbleView extends View {
                 keys.delete(pointer);
                 if (released >= 0 && keys.indexOfValue(released) < 0) RuntimeBridge.INSTANCE.key(released, false);
                 if (pointer == touchPointer) {
+                    if (touchOnly) {
+                        updateTouch(event, index);
+                    }
                     RuntimeBridge.INSTANCE.touch(false, touchX, touchY); touchPointer = -1; touching = false;
                 }
                 if (event.getActionMasked() == MotionEvent.ACTION_UP) performClick();
@@ -313,27 +370,35 @@ final class PebbleView extends View {
         }
         int touchIndex = event.findPointerIndex(touchPointer);
         if (touching && touchIndex >= 0) {
-            int nextX = Math.max(0, Math.min(259, (int)((event.getX(touchIndex) - display.left) * 260 / display.width())));
-            int nextY = Math.max(0, Math.min(259, (int)((event.getY(touchIndex) - display.top) * 260 / display.height())));
-            if (nextX != touchX || nextY != touchY) {
-                touchX = nextX;
-                touchY = nextY;
-                RuntimeBridge.INSTANCE.touch(true, touchX, touchY);
-            }
+            updateTouch(event, touchIndex);
         }
         return true;
+    }
+
+    private void updateTouch(MotionEvent event, int touchIndex) {
+        int nextX = Math.max(0, Math.min(259, (int)((event.getX(touchIndex) - display.left) * 260 / display.width())));
+        int nextY = Math.max(0, Math.min(259, (int)((event.getY(touchIndex) - display.top) * 260 / display.height())));
+        if (nextX != touchX || nextY != touchY) {
+            touchX = nextX;
+            touchY = nextY;
+            RuntimeBridge.INSTANCE.touch(true, touchX, touchY);
+        }
     }
 
     @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
         info.setContentDescription(RuntimeBridge.INSTANCE.recoveryBlocked()
-            ? "Pebble needs recovery. Tap to restart safely." : "Pebble display. Use actions for watch buttons.");
+            ? "Pebble needs recovery. Tap to restart safely."
+            : touchOnly ? "Pebble touch display." : "Pebble display. Use actions for watch buttons.");
+        if (touchOnly) {
+            return;
+        }
         String[] labels = {"Back", "Up", "Select", "Down"};
         for (int i = 0; i < labels.length; i++) info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(0x01020000 + i, labels[i]));
     }
     @Override public boolean performAccessibilityAction(int action, android.os.Bundle arguments) {
         int key = action - 0x01020000;
-        if (key >= 0 && key < 4 && !ambient && !hidden) {
+        if (!touchOnly && key >= 0 && key < 4 && !ambient && !hidden) {
             RuntimeBridge.INSTANCE.key(key, true);
             RuntimeBridge.INSTANCE.key(key, false);
             return true;
@@ -345,6 +410,8 @@ final class PebbleView extends View {
 
     void releaseInput() {
         bottomGesture = false;
+        multipleFingers = false;
+        firstFinger = -1;
         for (int i = 0; i < keys.size(); i++) RuntimeBridge.INSTANCE.key(keys.valueAt(i), false);
         keys.clear(); touchPointer = -1;
         if (touching) { RuntimeBridge.INSTANCE.touch(false, touchX, touchY); touching = false; }
