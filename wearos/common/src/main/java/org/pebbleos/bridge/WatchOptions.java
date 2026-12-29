@@ -6,6 +6,13 @@ public final class WatchOptions {
     public static final String PATH = "/pebble/options/v1";
     public static final String COMMAND = "command";
     public static final String DISPLAY = "renderMode";
+    public static final String SCALING = "scaling";
+    public static final String COLOUR = "colour";
+    public static final String SPACING = "spacing";
+    public static final String DEFAULT_SCALING = "area";
+    public static final String DEFAULT_COLOUR = "paper";
+    public static final int DEFAULT_SPACING = 6;
+    public static final int MAX_SPACING = 20;
     public static final String AOD_MODE = "aodMode";
     public static final String AOD_DATE = "aodDate";
     public static final String AOD_BATTERY = "aodBattery";
@@ -22,6 +29,19 @@ public final class WatchOptions {
 
     public static boolean validDisplay(String value) {
         return "saver".equals(value) || "balanced".equals(value) || "smooth".equals(value);
+    }
+
+    public static boolean validScaling(String value) {
+        return "area".equals(value) || "nearest".equals(value) || "full".equals(value) ||
+                "inset".equals(value) || "double".equals(value) || "triple".equals(value);
+    }
+
+    public static boolean validColour(String value) {
+        return "raw".equals(value) || "sunlight".equals(value) || "paper".equals(value) || "mono".equals(value);
+    }
+
+    public static boolean validSpacing(int value) {
+        return value >= 0 && value <= MAX_SPACING;
     }
 
     public static boolean validAodMode(String value) {

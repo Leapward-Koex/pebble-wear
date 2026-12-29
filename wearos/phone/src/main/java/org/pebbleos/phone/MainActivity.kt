@@ -421,7 +421,7 @@ class MainActivity : FragmentActivity() {
             val relay = prefs.getBoolean("relay", false)
             add(body, toggle(this, "Phone connection", if (relay) "On" else "Off", relay) { setPhoneConnection(!relay) }, 8)
         }
-        row("Watch behavior", "Always-on display, smoothness and background activity.") { navigate("Watch") }
+        row("Watch behavior", "Scaling, colour, pixel spacing, always-on display and background activity.") { navigate("Watch") }
         section("Help")
         if (watchName != null) row("Pebble connection setup", "Review the steps for linking the official Pebble app.") { navigate("Setup") }
         if (prefs.getBoolean("pebbleAdded", false)) {
@@ -440,6 +440,8 @@ class MainActivity : FragmentActivity() {
             action("Refresh watch settings", true) { updateWatch() }
             return
         }
+        appearanceSettings(options)
+        section("Battery & performance")
         val labels = arrayOf("Battery saver · up to 10 fps", "Balanced · up to 30 fps", "Smooth · up to 60 fps")
         val modes = arrayOf("saver", "balanced", "smooth")
         val index = modes.indexOf(options.getString(WatchOptions.DISPLAY, WatchOptions.DEFAULT_DISPLAY)).coerceAtLeast(0)
@@ -466,6 +468,91 @@ class MainActivity : FragmentActivity() {
             confirmWatchAction("Restart Pebble safely?", "Pebble opens at its home screen. The last app and background worker won’t reopen.", "restart", "Restart requested.")
         }
         row("Watch permissions", "Review sensor, notification, and alarm access on the watch.", ::reviewWatchPermissions)
+    }
+
+    private fun appearanceSettings(options: DataMap) {
+        section("Display appearance")
+        if (!options.containsKey(WatchOptions.SCALING) || !options.containsKey(WatchOptions.COLOUR) ||
+            !options.containsKey(WatchOptions.SPACING)) {
+            copy("Update Pebble Full on your watch to adjust scaling, colour and pixel spacing.")
+            return
+        }
+        fun choice(label: String, key: String, defaultValue: String, vararg choices: Pair<String, String>) {
+            val current = options.getString(key, defaultValue)
+            val selected = choices.indexOfFirst { it.first == current }.takeIf { it >= 0 }
+                ?: choices.indexOfFirst { it.first == defaultValue }
+            row(label, choices[selected].second) {
+                AlertDialog.Builder(this).setTitle(label)
+                    .setSingleChoiceItems(choices.map { it.second }.toTypedArray(), selected) { dialog, checked ->
+                        dialog.dismiss()
+                        if (checked != selected) {
+                            updateWatch(key, "Display setting saved.") { putString(key, choices[checked].first) }
+                        }
+                    }.setNegativeButton("Cancel", null).show()
+            }
+        }
+        choice("Scaling", WatchOptions.SCALING, WatchOptions.DEFAULT_SCALING,
+            "area" to "Direct · Area (default)",
+            "nearest" to "Direct · Nearest",
+            "full" to "Fullscreen · Smooth",
+            "inset" to "Original · 82% with controls",
+            "double" to "2× centred · Black border",
+            "triple" to "3× cropped · Edges cut off"
+        )
+        copy("Area smooths pixel edges. Nearest keeps them sharp but can make lines uneven. Only legacy 180 px faces support 2× and 3×.")
+        choice("Colour filter", WatchOptions.COLOUR, WatchOptions.DEFAULT_COLOUR,
+            "raw" to "Raw · Original colours",
+            "sunlight" to "Sunlight · Softer primaries",
+            "paper" to "Paper · Warm whites (default)",
+            "mono" to "Mono · Four dithered greys"
+        )
+        val spacing = options.getInt(WatchOptions.SPACING, WatchOptions.DEFAULT_SPACING)
+            .takeIf { WatchOptions.validSpacing(it) } ?: WatchOptions.DEFAULT_SPACING
+        row("Pixel spacing", spacingLabel(spacing)) { choosePixelSpacing(spacing) }
+    }
+
+    private fun spacingLabel(spacing: Int) = when (spacing) {
+        0 -> "Off (0%)"
+        WatchOptions.DEFAULT_SPACING -> "$spacing% (default)"
+        else -> "$spacing%"
+    }
+
+    private fun choosePixelSpacing(current: Int) {
+        val content = Ui.column(this)
+        val inset = dp(this, 24)
+        content.setPadding(inset, dp(this, 12), inset, 0)
+        val value = title(this, spacingLabel(current), 18, INK)
+        add(content, value, 8)
+        val slider = SeekBar(this).apply {
+            max = WatchOptions.MAX_SPACING
+            progress = current
+            keyProgressIncrement = 1
+            contentDescription = "Pixel spacing"
+            if (Build.VERSION.SDK_INT >= 30) {
+                stateDescription = value.text
+            }
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(slider: SeekBar, progress: Int, fromUser: Boolean) {
+                    value.text = spacingLabel(progress)
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        slider.stateDescription = value.text
+                    }
+                }
+                override fun onStartTrackingTouch(slider: SeekBar) {}
+                override fun onStopTrackingTouch(slider: SeekBar) {}
+            })
+        }
+        add(content, slider, 8)
+        add(content, text(this, "Reserve 0–${WatchOptions.MAX_SPACING}% of each pixel’s width for the gap. Set it to 0% to turn spacing off.", 15, MUTED), 8)
+        AlertDialog.Builder(this).setTitle("Pixel spacing").setView(content)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                if (slider.progress != current) {
+                    updateWatch(WatchOptions.SPACING, "Pixel spacing saved.") {
+                        putInt(WatchOptions.SPACING, slider.progress)
+                    }
+                }
+            }.show()
     }
 
     private fun alwaysOnSettings(options: DataMap) {
@@ -574,7 +661,7 @@ class MainActivity : FragmentActivity() {
     private fun about() {
         row("Version", BuildConfig.VERSION_NAME)
         row("Project", "Unofficial fullscreen build of Pebble Wear by sidevesh. Source project: github.com/sidevesh/pebble-wear")
-        row("Using your watchface", "Tap the bottom of the screen to toggle controls. Swipe up from the bottom for Wear OS apps. The face returns to fullscreen after sleep.")
+        row("Using your watchface", "Tap the bottom of the screen to toggle controls. Swipe up from the bottom for Wear OS apps. Change scaling in Watch behavior.")
         row("App compatibility", "Choose apps that support your Pebble watch model. Apps with settings or a phone component need the official Pebble app.")
     }
     private fun toggleBridge(value: Boolean): Boolean {

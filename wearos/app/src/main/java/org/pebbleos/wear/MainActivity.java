@@ -80,12 +80,23 @@ public final class MainActivity extends FragmentActivity
             view.refreshAmbient();
         }
     }
-    private final SharedPreferences.OnSharedPreferenceChangeListener ambientChanges = (preferences, key) -> {
+    private final SharedPreferences.OnSharedPreferenceChangeListener displayOptionsChanged = (preferences, key) -> {
+        if (key == null || WatchOptions.SCALING.equals(key) || WatchOptions.COLOUR.equals(key)
+                || WatchOptions.SPACING.equals(key)) {
+            applyDisplayOptions();
+        }
         if (key == null || WatchOptions.AOD_MODE.equals(key) || WatchOptions.AOD_DATE.equals(key)
                 || WatchOptions.AOD_BATTERY.equals(key)) {
             applyAmbientOptions();
         }
     };
+    private void applyDisplayOptions() {
+        if (view != null) {
+            view.displayOptions(runtimeOptions.getString(WatchOptions.SCALING, WatchOptions.DEFAULT_SCALING),
+                    runtimeOptions.getString(WatchOptions.COLOUR, WatchOptions.DEFAULT_COLOUR),
+                    runtimeOptions.getInt(WatchOptions.SPACING, WatchOptions.DEFAULT_SPACING));
+        }
+    }
     private void applyAmbientOptions() {
         if (view == null) {
             return;
@@ -349,7 +360,8 @@ public final class MainActivity extends FragmentActivity
         idleOnAwakeDisplay = false;
         homeApp = getSystemService(RoleManager.class).isRoleHeld(RoleManager.ROLE_HOME);
         WatchPermissions.state(this).registerOnSharedPreferenceChangeListener(permissionChanges);
-        runtimeOptions.registerOnSharedPreferenceChangeListener(ambientChanges);
+        runtimeOptions.registerOnSharedPreferenceChangeListener(displayOptionsChanged);
+        applyDisplayOptions();
         applyAmbientOptions();
         boolean keepRunning = view != null && GuestSessionService.keepRunning(this);
         if (RuntimeService.enabled(this) || keepRunning) WatchPermissions.queue(this, WatchPermissions.NOTIFICATIONS);
@@ -361,7 +373,7 @@ public final class MainActivity extends FragmentActivity
     @Override protected void onPause() {
         resumed = false;
         WatchPermissions.state(this).unregisterOnSharedPreferenceChangeListener(permissionChanges);
-        runtimeOptions.unregisterOnSharedPreferenceChangeListener(ambientChanges);
+        runtimeOptions.unregisterOnSharedPreferenceChangeListener(displayOptionsChanged);
         syncDisplay();
         super.onPause();
     }

@@ -48,6 +48,20 @@ public final class WatchLink extends WearableListenerService {
                 prefs.edit().putString(WatchOptions.DISPLAY, mode).apply();
                 if (runtime.started()) runtime.renderPolicyChanged();
             }
+            case WatchOptions.SCALING, WatchOptions.COLOUR -> {
+                if (!(request.get(command) instanceof String value) ||
+                        !(WatchOptions.SCALING.equals(command) ? WatchOptions.validScaling(value)
+                                : WatchOptions.validColour(value))) {
+                    throw new IllegalArgumentException("Unknown " + command);
+                }
+                prefs.edit().putString(command, value).apply();
+            }
+            case WatchOptions.SPACING -> {
+                if (!(request.get(command) instanceof Integer spacing) || !WatchOptions.validSpacing(spacing)) {
+                    throw new IllegalArgumentException("Unknown pixel spacing");
+                }
+                prefs.edit().putInt(command, spacing).apply();
+            }
             case WatchOptions.AOD_MODE -> {
                 String mode = request.getString(command);
                 if (!WatchOptions.validAodMode(mode)) {
@@ -80,6 +94,9 @@ public final class WatchLink extends WearableListenerService {
         }
         DataMap reply = new DataMap();
         reply.putString(WatchOptions.DISPLAY, prefs.getString(WatchOptions.DISPLAY, RenderPolicy.DEFAULT_MODE));
+        reply.putString(WatchOptions.SCALING, prefs.getString(WatchOptions.SCALING, WatchOptions.DEFAULT_SCALING));
+        reply.putString(WatchOptions.COLOUR, prefs.getString(WatchOptions.COLOUR, WatchOptions.DEFAULT_COLOUR));
+        reply.putInt(WatchOptions.SPACING, prefs.getInt(WatchOptions.SPACING, WatchOptions.DEFAULT_SPACING));
         reply.putString(WatchOptions.AOD_MODE, prefs.getString(WatchOptions.AOD_MODE, WatchOptions.DEFAULT_AOD_MODE));
         reply.putBoolean(WatchOptions.AOD_DATE, prefs.getBoolean(WatchOptions.AOD_DATE, WatchOptions.DEFAULT_AOD_DATE));
         reply.putBoolean(WatchOptions.AOD_BATTERY, prefs.getBoolean(WatchOptions.AOD_BATTERY, WatchOptions.DEFAULT_AOD_BATTERY));

@@ -14,6 +14,7 @@ final class PebbleView extends View {
     private final Bitmap frame = Bitmap.createBitmap(260, 260, Bitmap.Config.ARGB_8888);
     private final Paint paint = new Paint();
     private final RectF display = new RectF();
+    private final DisplayRenderer renderer = new DisplayRenderer();
     private boolean ambient;
     private final AmbientClock clock;
     private String ambientMode = WatchOptions.DEFAULT_AOD_MODE;
@@ -53,7 +54,7 @@ final class PebbleView extends View {
     private int touchX, touchY;
     private final Runnable openWearApps;
     private boolean bottomGesture;
-    private boolean controlsPinned;
+    private boolean controlsToggled;
     private boolean controlsVisible;
     private final Runnable hideControls = () -> {
         controlsVisible = false;
@@ -70,7 +71,7 @@ final class PebbleView extends View {
     private void resetControls() {
         removeCallbacks(hideControls);
         controlsVisible = false;
-        controlsPinned = false;
+        controlsToggled = false;
         bottomGesture = false;
     }
     private float swipeX, swipeY;
@@ -84,6 +85,24 @@ final class PebbleView extends View {
     }
 
     boolean faceAmbient() { return WatchOptions.AOD_PEBBLE.equals(ambientMode); }
+    private boolean controlsPinned() {
+        return renderer.inset() != controlsToggled;
+    }
+
+    void displayOptions(String scaling, String colour, int spacing) {
+        boolean previousInset = renderer.inset();
+        if (renderer.configure(WatchOptions.validScaling(scaling) ? scaling : WatchOptions.DEFAULT_SCALING,
+                WatchOptions.validColour(colour) ? colour : WatchOptions.DEFAULT_COLOUR,
+                WatchOptions.validSpacing(spacing) ? spacing : WatchOptions.DEFAULT_SPACING)) {
+            if (previousInset != renderer.inset()) {
+                controlsToggled = false;
+            }
+            if (!hidden && !ambient) {
+                invalidate();
+            }
+        }
+    }
+
     boolean ambientOff() { return WatchOptions.AOD_OFF.equals(ambientMode); }
     String ambientMode() { return ambientMode; }
 
@@ -193,13 +212,8 @@ final class PebbleView extends View {
             paint.setFilterBitmap(!lowBit); canvas.drawBitmap(ambientFrame(), null, ambientTarget, paint); paint.setColorFilter(null);
             return;
         }
-        float size = Math.min(getWidth(), getHeight()) * (controlsPinned ? .82f : 1f);
-        display.set((getWidth() - size) / 2, (getHeight() - size) / 2,
-                    (getWidth() + size) / 2, (getHeight() + size) / 2);
-        // The guest image is scaled fractionally on most Wear displays.
-        paint.setFilterBitmap(true);
-        canvas.drawBitmap(frame, null, display, paint);
-        if (!controlsPinned && !controlsVisible && keys.size() == 0) {
+        renderer.draw(canvas, paint, frame, frameGeneration, getWidth(), getHeight(), controlsPinned(), display);
+        if (!controlsPinned() && !controlsVisible && keys.size() == 0) {
             return;
         }
         paint.setAntiAlias(true);
@@ -244,9 +258,9 @@ final class PebbleView extends View {
                     openWearApps.run();
                 } else if (Math.abs(rise) < getHeight() * .06f && horizontalDistance < getWidth() * .06f
                         && keys.size() == 0 && touchPointer == -1) {
-                    boolean pinControls = !controlsPinned;
+                    boolean toggle = !controlsToggled;
                     resetControls();
-                    controlsPinned = pinControls;
+                    controlsToggled = toggle;
                     invalidate();
                 }
             } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
@@ -278,7 +292,7 @@ final class PebbleView extends View {
                     showControlsBriefly();
                     if (keys.indexOfValue(key) < 0) RuntimeBridge.INSTANCE.key(key, true);
                     keys.put(pointer, key);
-                } else if ((!controlsPinned || !outside) && touchPointer < 0) {
+                } else if (dx * dx + dy * dy <= display.width() * display.width() / 4 && touchPointer < 0) {
                     touchPointer = pointer;
                     touching = true;
                     touchX = touchY = -1;

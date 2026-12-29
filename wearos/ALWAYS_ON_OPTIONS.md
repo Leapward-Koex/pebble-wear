@@ -19,7 +19,7 @@ It uses white text without antialiasing on low-bit displays.
 Wear OS controls screen power and wrist wake. Enable Always On Display and
 Raise wrist to wake on the watch to use both. Off blanks Pebble Full's ambient
 view and leaves those system settings unchanged. When Pebble Full becomes
-interactive, it restores the fullscreen Pebble display and the chosen frame rate.
+interactive, it restores the [selected appearance](DISPLAY_OPTIONS.md) and frame rate.
 If you use Pebble Full as Home, its existing 60-second idle timer also uses the
 selected ambient mode while waiting for the system timeout.
 
