@@ -24,12 +24,14 @@ def identity(tools: Path, archive: Path, watch: bool):
     return match.groups()
 
 
-def bundle(tools: Path, watch: Path, phone: Path, output: Path):
+def bundle(tools: Path, watch: Path, phone: Path, output: Path, *, allow_older_watch: bool = False):
     if output.resolve() in {watch.resolve(), phone.resolve()}:
         raise ValueError("Choose an output path separate from the input APKs")
     subprocess.run([tools / "apksigner", "verify", watch], check=True)
-    version = identity(tools, watch, True)
-    if version != identity(tools, phone, False):
+    watch_version = identity(tools, watch, True)
+    phone_version = identity(tools, phone, False)
+    older_watch = 0 < int(watch_version[1]) < int(phone_version[1])
+    if watch_version != phone_version and not (allow_older_watch and older_watch):
         raise ValueError("The watch and phone versions must match")
     with zipfile.ZipFile(phone) as archive:
         if ASSET in archive.namelist() or METADATA in archive.namelist():
@@ -41,7 +43,7 @@ def bundle(tools: Path, watch: Path, phone: Path, output: Path):
     with watch.open("rb") as source:
         for block in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(block)
-    properties = f"versionCode={version[1]}\nlength={length}\nsha256={digest.hexdigest()}\n"
+    properties = f"versionCode={watch_version[1]}\nlength={length}\nsha256={digest.hexdigest()}\n"
     shutil.copyfile(phone, output)
     with zipfile.ZipFile(output, "a", compression=zipfile.ZIP_STORED) as archive:
         with watch.open("rb") as source, archive.open(ASSET, "w") as destination:
@@ -55,5 +57,8 @@ if __name__ == "__main__":
     parser.add_argument("--watch", type=Path, required=True, help="Signed watch APK")
     parser.add_argument("--phone", type=Path, required=True, help="Unsigned phone APK")
     parser.add_argument("--output", type=Path, required=True, help="Phone APK to align and sign")
+    parser.add_argument("--allow-older-watch", action="store_true",
+                        help="Reuse a signed watch APK with a lower version code for a phone-only release")
     arguments = parser.parse_args()
-    bundle(arguments.tools, arguments.watch, arguments.phone, arguments.output)
+    bundle(arguments.tools, arguments.watch, arguments.phone, arguments.output,
+           allow_older_watch=arguments.allow_older_watch)

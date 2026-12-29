@@ -39,7 +39,7 @@ The virtual buttons and their touch targets disappear. To use a Pebble app that 
 
 1. Ensure the phone and watch are paired in Wear OS. Open Pebble Wear on both devices.
 2. In the phone companion, choose your watch and turn on the connection.
-3. Tap **Add watch to Pebble** and follow the [official app setup](MOBILE_SETUP.md) to install Pebble watchfaces and apps.
+3. Tap **Connect with Shizuku** or **Use a computer** and follow the [official app setup](MOBILE_SETUP.md) to install Pebble watchfaces and apps.
 
 For bundled Pebble Full builds, see [updating the watch from the phone](WATCH_UPDATES.md).
 

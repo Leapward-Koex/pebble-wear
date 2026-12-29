@@ -2,28 +2,50 @@
 
 ## From your phone with Shizuku
 
-1. Open Pebble Wear on the watch. In the companion, select the watch and turn on the connection.
-2. On an Android 11+ phone, install Shizuku 13 or later and start it using
-   Wireless debugging. [Shizuku setup guide](https://shizuku.rikka.app/guide/setup/#start-via-wireless-debugging)
-3. In Pebble Wear, tap **Add watch to Pebble**, then **Connect with Shizuku**.
-   Approve access when Shizuku prompts you.
-4. Open the official **Pebble** app and select the virtual watch under **Devices**.
-   To give it a name such as **Pebble Wear**, use **Rename** in its device menu.
+Before starting, pair your watch with the phone in Wear OS. Install the official
+**Pebble** app on the phone and finish its welcome screens.
 
-Shizuku supplies the shell identity required by Pebble's emulator receiver
-for this one action. You can stop Shizuku after setup. To register the watch again,
-restart Shizuku and repeat the last two steps.
+1. Open the companion on both devices. On the phone, tap **Set up my watch**,
+   then **Find my watch**. Choose your watch if several appear.
+2. Tap **Turn on connection**. Keep the watch nearby with the companion open.
+3. Tap **Connect with Shizuku** and approve access if prompted. If Shizuku
+   isn't running, start Shizuku 13 or later on the **phone** and return to
+   setup. On Android 11 or later you can use
+   [Wireless debugging](https://shizuku.rikka.app/guide/setup/#start-via-wireless-debugging).
+   Once the request is sent, tap **Open Pebble** and select the new **QEMU 1**
+   or **Pebble Wear** entry under **Devices**. If several entries have the same
+   name, select the new one and use **Rename** to distinguish it.
+
+Return to the companion. **Connected** means the selected watch has responded
+through the phone connection. Shizuku is only used to add the entry. You can
+stop it after setup.
+
+## If setup stalls
+
+Tap **Continue setup** or **Settings → Pebble connection setup**. Your existing
+watch selection is saved.
+
+- If access is blocked, allow the phone companion under **Authorized applications**
+  in Shizuku. Return to setup and tap **Check Shizuku again** if needed.
+- If the watch is already in **Devices**, select it there. If it still doesn't
+  respond, open the companion on the watch and tap **Repair connection** on
+  the phone. This checks the watch and retries the phone connection without
+  sending another registration.
+- If the entry is missing, tap **Retry with Shizuku**. If Shizuku isn't ready,
+  tap **Add watch again** for setup options.
 
 ## From a computer
 
 On the same setup screen, **Use a computer** shows a guide and a copyable
-command. Run it against the phone, then select the virtual watch in **Devices**.
+command. Run that exact command against the phone, tap **I’ve run the command**,
+then select the virtual watch in **Devices**. Test builds can use a different port.
 The test-bundle installer's `--configure-pebble` option runs the same registration.
 
 ## Optional upstream integration
 
 `mobile-setup.patch` adds a confirmation screen and the default name **Pebble Wear**
-to the Pebble phone app. The companion opens the screen when present. After
+to the Pebble phone app. The companion offers **Connect in Pebble** when that
+screen is present and the companion uses its supported port. After
 confirmation, the screen requests a connection to `127.0.0.1:12344`. The patch
 also recognizes that connection when it is registered through Shizuku or ADB
 with the `pebble_wear` flag. The endpoint and any nickname you set stay the same.

@@ -34,14 +34,17 @@ internal suspend fun Context.watchRequest(node: String, command: String, configu
 internal data class WatchUpdateState(
     val installed: Int? = null,
     val versionName: String = "",
-    val bundled: Boolean = false,
+    val bundledVersion: Int = 0,
     val checking: Boolean = false,
     val progress: Int? = null,
     val awaitingApproval: Boolean = false,
     val notice: String = ""
 ) {
+    val bundled: Boolean
+        get() = bundledVersion > 0
+
     val canSend: Boolean
-        get() = bundled && installed != null && installed in 1 until BuildConfig.VERSION_CODE &&
+        get() = installed != null && installed in 1 until bundledVersion &&
             !checking && progress == null && !awaitingApproval
 }
 
@@ -85,20 +88,25 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
                     runCatching { WatchPayload.read(application) }.getOrNull()
                 }
             }
-            var command = if (review) { WatchOptions.REVIEW_UPDATE } else { "read" }
+            val bundledVersion = payload?.versionCode ?: 0
+            var command = if (review && current.value.awaitingApproval && bundledVersion > 0) {
+                WatchOptions.REVIEW_UPDATE
+            } else {
+                "read"
+            }
             do {
                 try {
                     val reply = withTimeout(12_000L) { application.watchRequest(node, command) }
                     val installed = reply.getInt(WatchOptions.WATCH_VERSION_CODE, 0)
-                    val staged = installed in 1 until BuildConfig.VERSION_CODE &&
-                        reply.getInt(WatchOptions.STAGED_VERSION_CODE, 0) == BuildConfig.VERSION_CODE
+                    val staged = installed in 1 until bundledVersion &&
+                        reply.getInt(WatchOptions.STAGED_VERSION_CODE, 0) == bundledVersion
                     if (staged && (!current.value.awaitingApproval || command == WatchOptions.REVIEW_UPDATE)) {
                         beginVerification()
                     }
                     current.value = WatchUpdateState(
                         installed = installed,
                         versionName = reply.getString(WatchOptions.WATCH_VERSION_NAME).orEmpty(),
-                        bundled = payload != null,
+                        bundledVersion = bundledVersion,
                         awaitingApproval = staged,
                         notice = when {
                             staged && command == WatchOptions.REVIEW_UPDATE -> "Wake your watch and open Pebble Full to review the update."
@@ -111,7 +119,7 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
                     val last = current.value
                     current.value = last.copy(
                         installed = last.installed.takeIf { last.awaitingApproval },
-                        checking = false, bundled = payload != null,
+                        checking = false, bundledVersion = bundledVersion,
                         notice = "Couldn’t reach your watch. Keep it nearby, open Pebble Full and refresh."
                     )
                 }

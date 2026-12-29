@@ -74,7 +74,7 @@ internal class WatchUpdateTransfer(private val context: Context) {
                             val result = runCatching {
                                 context.assets.open(WatchPayload.ASSET).use { source ->
                                     UpdateWire.send(DataInputStream(incoming), DataOutputStream(outgoing), source,
-                                        BuildConfig.VERSION_CODE, payload.length, payload.sha256) { bytes ->
+                                        payload.versionCode, payload.length, payload.sha256) { bytes ->
                                         if (!continuation.isActive) {
                                             throw IOException("Transfer cancelled.")
                                         }

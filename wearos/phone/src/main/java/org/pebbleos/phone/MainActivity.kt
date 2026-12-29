@@ -19,13 +19,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import org.pebbleos.bridge.WatchOptions
 import org.pebbleos.bridge.ui.Ui
 import org.pebbleos.phone.PhoneUi.*
-import rikka.shizuku.Shizuku
+import org.pebbleos.bridge.Wire
 
 class MainActivity : FragmentActivity() {
     private lateinit var body: LinearLayout
@@ -41,11 +39,13 @@ class MainActivity : FragmentActivity() {
     private var updateObserver: Job? = null
     private var progressLabel: TextView? = null
     private var progressBar: ProgressBar? = null
-    private var waitingForShizuku = false
-    private var registeringWatch = false
-    private val shizukuPermissionRequest = 43
+    private val pairing by lazy { ViewModelProvider(this)[PairingModel::class.java] }
+    private var pairingObserver: Job? = null
+    private var displayedPlan: PairingPlan? = null
+    private var foreground = false
+    private var directRegistrationNode: String? = null
+    private val appName by lazy { applicationInfo.loadLabel(packageManager).toString() }
     private val pebblePackage = PebbleRegistrationService.PEBBLE_PACKAGE
-    private val pebbleSetupGuide = "https://developer.repebble.com/guides/tools-and-resources/testing-with-the-mobile-app/"
     private val shizukuSetupGuide = "https://shizuku.rikka.app/guide/setup/#start-via-wireless-debugging"
     private val prefs by lazy { getSharedPreferences("bridge", 0) }
     private fun report(value: String?) {
@@ -53,8 +53,15 @@ class MainActivity : FragmentActivity() {
         status?.apply { text = message; visibility = View.VISIBLE }
     }
     private val setup = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == RESULT_OK) finishRegistration()
-        else if (page == "Setup") report("You can try connecting again when you’re ready.")
+        val node = directRegistrationNode
+        directRegistrationNode = null
+        if (node != null && node == prefs.getString("watch", null) && prefs.getBoolean("relay", false)) {
+            if (result.resultCode == RESULT_OK) {
+                finishRegistration()
+            } else if (page == "Setup") {
+                report("Setup cancelled. You can connect with Shizuku here instead.")
+            }
+        }
     }
     private val permissions = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
         when {
@@ -64,80 +71,112 @@ class MainActivity : FragmentActivity() {
         }
     }
     private val bridgeChanges = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "relayStatus") connection?.text = connectionStatus()
-        if (key == "linked") {
-            if (isLinked() && page in listOf("Setup", "Shizuku", "Computer")) {
-                navigate("Overview")
+        if (key == "relayStatus" || key == "linked" || key == "pebbleConfirmed") {
+            if (page == "Setup" || page == "Computer") {
+                root.removeCallbacks(updateSetup)
+                root.post(updateSetup)
             } else if (page == "Overview") {
+                if (key == "linked" || key == "pebbleConfirmed") {
+                    render()
+                } else {
+                    connection?.text = connectionStatus()
+                }
+            }
+        }
+    }
+
+    private val updateSetup = Runnable {
+        if (page == "Setup" || page == "Computer") {
+            if (isLinked()) {
+                message = ""
+                if (page == "Computer") {
+                    navigate("Setup")
+                    return@Runnable
+                }
+            }
+            if (page == "Setup" && displayedPlan != pairingPlan(pairing.state.value)) {
                 render()
+            } else {
+                connection?.text = connectionStatus()
             }
         }
     }
-    private val shizukuReady = Shizuku.OnBinderReceivedListener {
-        if (page == "Shizuku") render()
-    }
-    private val shizukuDisconnected = Shizuku.OnBinderDeadListener {
-        waitingForShizuku = false
-        if (page == "Shizuku") render()
-    }
-    private val shizukuPermission = Shizuku.OnRequestPermissionResultListener { request, grant ->
-        if (request == shizukuPermissionRequest && waitingForShizuku) {
-            waitingForShizuku = false
-            if (page == "Shizuku") {
-                if (grant == PackageManager.PERMISSION_GRANTED) registerThroughShizuku()
-                else report("Access was declined. You can allow Pebble Full in Shizuku’s authorized apps.")
+
+    private fun observePairing() {
+        pairing.setVisible(true)
+        if (pairingObserver == null) {
+            pairingObserver = lifecycleScope.launch {
+                pairing.state.collect {
+                    if (page == "Setup") {
+                        render()
+                    }
+                }
             }
         }
     }
+
+    private fun stopObservingPairing() {
+        root.removeCallbacks(updateSetup)
+        if (pairingObserver != null) {
+            pairing.setVisible(false)
+            pairingObserver?.cancel()
+            pairingObserver = null
+        }
+    }
+
     override fun onResume() {
-        super.onResume(); prefs.registerOnSharedPreferenceChangeListener(bridgeChanges)
+        super.onResume()
+        foreground = true
+        prefs.registerOnSharedPreferenceChangeListener(bridgeChanges)
         RelayService.restoreIfEnabled(this)
-        connection?.text = connectionStatus()
-        if (page == "Update") {
-            observeUpdate()
-        }
-        if (page in listOf("Overview", "Setup", "Shizuku", "Computer")) render()
-        if (page == "Shizuku" && waitingForShizuku && Shizuku.pingBinder() &&
-            runCatching { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
-        ) {
-            waitingForShizuku = false
-            registerThroughShizuku()
+        when (page) {
+            "Update" -> observeUpdate()
+            "Setup" -> observePairing()
+            "Computer" -> {
+                if (isLinked()) {
+                    navigate("Setup")
+                } else {
+                    render()
+                }
+            }
+            "Overview" -> render()
         }
     }
+
     override fun onPause() {
+        foreground = false
         stopObservingUpdate()
+        stopObservingPairing()
         prefs.unregisterOnSharedPreferenceChangeListener(bridgeChanges)
         super.onPause()
     }
-    override fun onDestroy() {
-        Shizuku.removeBinderReceivedListener(shizukuReady)
-        Shizuku.removeBinderDeadListener(shizukuDisconnected)
-        Shizuku.removeRequestPermissionResultListener(shizukuPermission)
-        super.onDestroy()
-    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("page", page)
-        outState.putString("message", message)
+        outState.putString("directNode", directRegistrationNode)
+        if (!findingWatch && !updatingWatch) {
+            outState.putString("message", message)
+        }
         super.onSaveInstanceState(outState)
     }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         page = (state?.getString("page") ?: intent.getStringExtra("page"))
             ?.takeUnless { it == "Apps" } ?: "Overview"
+        if (page == "Shizuku") {
+            page = "Setup"
+        }
+        directRegistrationNode = state?.getString("directNode")
         message = state?.getString("message") ?: message
         root = Ui.column(this).apply { setBackgroundColor(getColor(PAPER)) }
         setContentView(root)
         Ui.insets(this, root)
         render()
-        Shizuku.addBinderReceivedListener(shizukuReady)
-        Shizuku.addBinderDeadListener(shizukuDisconnected)
-        Shizuku.addRequestPermissionResultListener(shizukuPermission)
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when (page) {
                     "Overview" -> finish()
-                    "Computer" -> navigate("Shizuku")
-                    "Shizuku" -> navigate("Setup")
+                    "Computer" -> navigate("Setup")
                     "About", "Watch", "Update" -> navigate("Settings")
                     else -> navigate("Overview")
                 }
@@ -152,8 +191,7 @@ class MainActivity : FragmentActivity() {
         progressLabel = null
         progressBar = null
         val back = when (page) {
-            "Computer" -> "Shizuku"
-            "Shizuku" -> "Setup"
+            "Computer" -> "Setup"
             "Setup" -> "Overview"
             "Watch", "About", "Update" -> "Settings"
             else -> null
@@ -172,7 +210,6 @@ class MainActivity : FragmentActivity() {
             "Settings" -> "Settings"
             "About" -> "About Pebble Full"
             "Setup" -> "Set up your watch"
-            "Shizuku" -> "Connect to Pebble"
             "Computer" -> "Set up with a computer"
             "Watch" -> "Watch behavior"
             "Update" -> "Watch update"
@@ -188,7 +225,6 @@ class MainActivity : FragmentActivity() {
         add(body, status, 10)
         when (page) {
             "Setup" -> setupSteps()
-            "Shizuku" -> shizukuSetup()
             "Computer" -> computerSetup()
             "Health" -> health()
             "Settings" -> settings()
@@ -227,7 +263,7 @@ class MainActivity : FragmentActivity() {
                 setOnClickListener { navigate(back) }
             }, LinearLayout.LayoutParams(dp(context, 44), dp(context, 44)))
         }
-        addView(title(context, "Pebble Full", 18, INK), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(context, 10) })
+        addView(title(context, appName, 18, INK), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(context, 10) })
     }
 
     private fun action(label: String, primary: Boolean = false, fn: () -> Unit) {
@@ -246,8 +282,15 @@ class MainActivity : FragmentActivity() {
             stopObservingUpdate()
             watchUpdater.cancel()
         }
+        if (page == "Setup" && next != page) {
+            stopObservingPairing()
+            pairing.reset()
+        }
         page = next
         message = ""
+        if (next == "Setup" && foreground) {
+            observePairing()
+        }
         if (next == "Watch") watchOptions = null
         if (next == "Update" && prefs.contains("watch")) {
             observeUpdate()
@@ -256,7 +299,7 @@ class MainActivity : FragmentActivity() {
         render()
         if (next == "Watch") updateWatch()
     }
-    private fun isLinked() = prefs.getBoolean("relay", false) && prefs.getBoolean("linked", false)
+    private fun isLinked() = prefs.getBoolean("relay", false) && RelayService.isLinked()
     private fun connectionStatus() = if (prefs.getBoolean("relay", false))
         prefs.getString("relayStatus", "Getting your phone ready…") ?: "Getting your phone ready…"
         else "Phone connection is off"
@@ -265,12 +308,17 @@ class MainActivity : FragmentActivity() {
         val hasWatch = prefs.contains("watch")
         val watchName = prefs.getString("watchName", null).orEmpty()
         val hero = panel(this, HERO, 28, 19)
-        val pairing = if (linked) "Connected" else if (hasWatch && prefs.getBoolean("pebbleAdded", false)) "Ready to finish" else "Phone setup"
-        hero.addView(title(this, pairing, 13, LIME))
+        val summary = when {
+            linked -> "Connected"
+            hasWatch && prefs.getBoolean("pebbleConfirmed", false) -> "Disconnected"
+            hasWatch && prefs.getBoolean("pebbleAdded", false) -> "Waiting for Pebble"
+            else -> "Phone setup"
+        }
+        hero.addView(title(this, summary, 13, LIME))
 
         val banner = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         val bannerText = Ui.column(this)
-        add(bannerText, title(this, if (linked) watchName.ifBlank { "Your watch" } else "Your watch", 34, HERO_INK), 4)
+        add(bannerText, title(this, watchName.ifBlank { "Your watch" }, 34, HERO_INK), 4)
         connection = text(this, when {
             linked -> "Manage your Pebble from this phone."
             hasWatch -> connectionStatus()
@@ -293,104 +341,218 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun setupSteps() {
-        val watchName = prefs.getString("watchName", null) ?: "Your Wear OS watch"
-        val step = when {
-            !prefs.contains("watch") -> 0
-            !prefs.getBoolean("relay", false) -> 1
-            !pebbleInstalled() -> 2
-            !prefs.getBoolean("pebbleAdded", false) -> 3
-            else -> 4
+    private fun pairingPlan(progress: PairingProgress) = PairingPlan(
+        selected = prefs.contains("watch"),
+        enabled = prefs.getBoolean("relay", false),
+        installed = pebbleInstalled(),
+        stopped = pebbleStopped(),
+        requested = prefs.getBoolean("pebbleAdded", false),
+        confirmed = prefs.getBoolean("pebbleConfirmed", false),
+        client = RelayService.hasClient(),
+        linked = isLinked(),
+        registeringAgain = progress.registeringAgain || progress.busy
+    )
+
+    private fun connectionPanel() {
+        val details = panel(this, SURFACE, 19, 14)
+        details.addView(title(this, "Phone connection", 16, INK))
+        connection = text(this, connectionStatus(), 14, MUTED).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        val steps = listOf("Find your watch", "Turn on the connection", "Get the Pebble app", "Add the watch to Pebble", "Finish in Pebble")
-        val detail = when (step) {
-            0 -> "Pair your watch as usual. Open Pebble Full on it and keep it nearby."
-            1 -> "$watchName is selected. Turn on the connection to link it to this phone."
-            2 -> "Install the official Pebble app on this phone, then return here."
-            3 -> "Add your watch to the official Pebble app to use your account and app library."
-            else -> "In Pebble, open Devices and select Pebble Wear or QEMU 1, depending on your Pebble app version."
-        }
-        val feature = panel(this, MINT, 23, 18)
-        add(feature, title(this, "Step ${step + 1} of ${steps.size}", 13, FOREST), 7)
-        add(feature, title(this, steps[step], 23, INK), 5)
-        feature.addView(text(this, detail, 15, MUTED))
-        add(body, feature, 16)
-        when (step) {
-            0 -> action(if (findingWatch) "Looking for your watch…" else "Find my watch", true, ::chooseWatch)
-            1 -> action("Turn on connection", true) { setPhoneConnection(true) }
-            2 -> action("Get Pebble", true, ::openPebble)
-            3 -> action("Add watch to Pebble", true, ::setupPebble)
-            else -> action("Open Pebble app", true, ::openPebble)
-        }
-        if (step > 0) {
-            section("Your setup")
-            row(watchName, "Selected watch", ::chooseWatch)
-        } else {
-            section("Need help?")
-            row("Pair a Wear OS watch", "Open the Wear OS pairing guide.") { openLink("https://support.google.com/wearos/answer/6056630") }
-        }
-        if (step >= 2) {
-            val panel = panel(this, SURFACE, 19, 16)
-            panel.addView(title(this, "Connection", 16, INK))
-            connection = text(this, connectionStatus(), 14, MUTED)
-            panel.addView(connection)
-            add(body, panel, 8)
-        }
-        if (step == 4) row("Add the watch again", "Use this if you removed it from Pebble.", ::setupPebble)
+        add(details, connection, 4)
+        add(body, details, 8)
     }
 
-    private fun shizukuSetup() {
+    private fun setupSteps() {
+        val progress = pairing.state.value
+        val watchName = prefs.getString("watchName", null).orEmpty().ifBlank { "Your Wear OS watch" }
+        val plan = pairingPlan(progress)
+        displayedPlan = plan
+        val step = plan.step
+        if (step == PairingStep.CONNECTED) {
+            message = ""
+            status?.visibility = View.GONE
+        } else if (progress.notice.isNotBlank()) {
+            status?.apply {
+                text = progress.notice
+                visibility = View.VISIBLE
+            }
+        }
+        when (step) {
+            PairingStep.FIND -> {
+                setupCard(1, "Find your watch", "Open $appName on your paired Wear OS watch and keep it nearby.")
+                if (findingWatch) {
+                    busy("Looking for your watch…")
+                } else {
+                    action("Find my watch", true, ::chooseWatch)
+                }
+                row("Pair a Wear OS watch", "Get help pairing with Android.") {
+                    openLink("https://support.google.com/wearos/answer/6056630")
+                }
+                return
+            }
+            PairingStep.ENABLE -> {
+                setupCard(2, "Connect $watchName", "Allow $appName to pass messages between the official Pebble app and your watch.")
+                if (updatingWatch) {
+                    busy("Contacting your watch…")
+                } else {
+                    action("Turn on connection", true) { setPhoneConnection(true) }
+                }
+            }
+            PairingStep.INSTALL -> {
+                setupCard(3, "Install Pebble", "Get the official Pebble app on this phone. Open it once, finish its welcome screens and come back here.")
+                action("Get Pebble", true, ::openPebble)
+            }
+            PairingStep.OPEN_FIRST -> {
+                setupCard(3, "Open Pebble first", "Finish the welcome screens in the official Pebble app. Then return here to add $watchName.")
+                action("Open Pebble", true, ::openPebble)
+            }
+            PairingStep.REGISTER -> registrationStep(progress)
+            PairingStep.FINISH -> {
+                val heading = when {
+                    plan.client -> "Connecting to $watchName"
+                    plan.confirmed -> "Reconnect your watch"
+                    else -> "Finish in Pebble"
+                }
+                val detail = when {
+                    plan.client -> "Pebble reached this phone. Keep $appName open on your watch while it responds."
+                    plan.confirmed -> "Open Devices in Pebble and select your existing watch. You only need Shizuku again if the entry is missing."
+                    else -> "Request sent. In Pebble, open Devices and select the new QEMU 1 or Pebble Wear entry. Return here to check the connection."
+                }
+                setupCard(3, heading, detail)
+                action("Open Pebble", true, ::openPebble)
+                if (!updatingWatch) {
+                    if (progress.canConnect && hasPebbleReceiver()) {
+                        row("Retry with Shizuku", "Send another request if the watch is missing from Devices.") {
+                            message = ""
+                            pairing.reset(registeringAgain = true)
+                            pairing.connect()
+                        }
+                        row("Use a computer", "Copy the setup command for this phone.") { navigate("Computer") }
+                    } else {
+                        row("Add watch again", "Use Shizuku or a computer if the entry is missing.") {
+                            message = ""
+                            pairing.reset(registeringAgain = true)
+                        }
+                    }
+                }
+            }
+            PairingStep.CONNECTED -> {
+                setupCard(3, "Connected to $watchName", "The watch has responded to Pebble. You can stop Shizuku now.")
+                action("Open Pebble", true, ::openPebble)
+                action("Done") { navigate("Overview") }
+            }
+        }
+        section("Connection details")
+        val locked = progress.busy || updatingWatch || findingWatch
+        row(watchName, if (locked) { "Selected watch" } else { "Change watch" }, if (locked) { null } else { ::chooseWatch })
+        if (plan.enabled) {
+            connectionPanel()
+        }
+        if (step == PairingStep.REGISTER || step == PairingStep.FINISH) {
+            if (updatingWatch) {
+                busy("Checking your watch and phone…")
+            } else if (!progress.busy) {
+                row("Repair connection", "Check the selected watch and retry the phone connection.") {
+                    pairing.reset(progress.registeringAgain)
+                    setPhoneConnection(true, repair = true)
+                }
+            }
+        }
+    }
+
+    private fun setupCard(number: Int, heading: String, detail: String) {
+        val feature = panel(this, MINT, 23, 18)
+        add(feature, title(this, "Step $number of 3", 13, FOREST), 7)
+        add(feature, title(this, heading, 23, INK), 5)
+        feature.addView(text(this, detail, 15, MUTED))
+        add(body, feature, 16)
+    }
+
+    private fun busy(label: String) {
+        val progress = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val size = dp(this, 24)
+        progress.addView(ProgressBar(this), LinearLayout.LayoutParams(size, size))
+        progress.addView(text(this, label, 15, INK).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(this@MainActivity, 12) })
+        add(body, progress, 16)
+    }
+
+    private fun registrationStep(progress: PairingProgress) {
+        val direct = directSetupIntent()
         if (!hasPebbleReceiver()) {
-            copy("Update the official Pebble app to a version that can add an emulated watch.")
-            action("Get the Pebble app", true) { openLink("https://repebble.com/app") }
+            if (direct == null) {
+                setupCard(3, "Update Pebble", "This version of the official Pebble app can’t add a virtual watch.")
+                action("Get the latest Pebble app", true) { openLink("https://repebble.com/app") }
+            } else {
+                setupCard(3, "Add your watch to Pebble", "Confirm the connection in the official Pebble app.")
+                action("Connect in Pebble", true) { openDirectSetup(direct) }
+            }
             return
         }
         val manager = packageManager.getLaunchIntentForPackage(ShizukuRegistration.MANAGER_PACKAGE)
-        val version = shizukuVersion()
+        val detail = when (progress.access) {
+            ShizukuAccess.UNAVAILABLE -> when {
+                manager == null -> "Install Shizuku on this phone to add the watch without a computer."
+                Build.VERSION.SDK_INT >= 30 -> "Open Shizuku and start it using Wireless debugging. Return here when it says it’s running."
+                else -> "Start Shizuku with a computer or root access, then return here."
+            }
+            ShizukuAccess.OUTDATED -> "Update Shizuku to version 13 or later, start it and return here."
+            ShizukuAccess.BLOCKED -> "In Shizuku, open Authorized applications and allow $appName. Then return here."
+            ShizukuAccess.ASK -> "Shizuku is running. Allow $appName to send a one-time request to the official Pebble app."
+            ShizukuAccess.GRANTED -> "Shizuku is ready and access is granted. Send the request to add this watch to the official Pebble app."
+        }
+        setupCard(3, "Add your watch to Pebble", detail)
+        if (progress.busy) {
+            busy(progress.task.label)
+            action("Cancel") { pairing.reset(progress.registeringAgain) }
+            return
+        }
+        if (updatingWatch) {
+            return
+        }
+        val ready = progress.canConnect
         when {
-            version >= ShizukuRegistration.MIN_VERSION -> {
-                copy("Keep Pebble open on your watch. Shizuku will add it to the official Pebble app once.")
-                action(if (registeringWatch) "Adding your watch…" else "Connect with Shizuku", true, ::connectWithShizuku)
+            ready -> action("Connect with Shizuku", true) {
+                message = ""
+                pairing.connect()
             }
-            version > 0 -> {
-                copy("Update Shizuku to version 13 or later, then return here.")
-                action("Get Shizuku", true) { openLink("https://shizuku.rikka.app/download/") }
+            direct != null -> action("Connect in Pebble", true) { openDirectSetup(direct) }
+            progress.access == ShizukuAccess.OUTDATED || manager == null -> {
+                action(if (manager == null) { "Get Shizuku" } else { "Update Shizuku" }, true) {
+                    openLink("https://shizuku.rikka.app/download/")
+                }
             }
-            manager == null -> {
-                copy(if (Build.VERSION.SDK_INT >= 30) {
-                    "Install Shizuku to finish setup on this phone. Open it and choose Start via wireless debugging."
-                } else {
-                    "Starting Shizuku on this phone requires a computer or root access."
-                })
-                action("Get Shizuku", true) { openLink("https://shizuku.rikka.app/download/") }
-            }
-            else -> {
-                copy(if (Build.VERSION.SDK_INT >= 30) {
-                    "Open Shizuku, start it via Wireless debugging, then return here."
-                } else {
-                    "Start Shizuku and return here. This Android version requires a computer or root access to start it."
-                })
-                action("Open Shizuku", true) { startActivity(manager) }
-            }
+            else -> action("Open Shizuku", true) { launchApp(manager) }
         }
-        if (version < ShizukuRegistration.MIN_VERSION && Build.VERSION.SDK_INT >= 30) {
-            row("How to start Shizuku", "Pair and start it using Wireless debugging on this phone.") { openLink(shizukuSetupGuide) }
+        if (!ready) {
+            action("Check Shizuku again") {
+                message = ""
+                pairing.connect(checkOnly = true)
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                row("How to start Shizuku", "Use Wireless debugging on this phone.") { openLink(shizukuSetupGuide) }
+            }
+        } else if (direct != null) {
+            action("Connect in Pebble") { openDirectSetup(direct) }
         }
-        section("Other setup methods")
-        row("Use a computer", "Register the watch with Android debugging.") { navigate("Computer") }
+        row("Use a computer", "Copy the setup command for this phone.") { navigate("Computer") }
     }
 
     private fun computerSetup() {
-        copy("Connect this phone to your computer and follow the setup guide. Keep Pebble open on your watch.")
-        action("Open setup guide", true) { openLink(pebbleSetupGuide) }
-        action("I’ve added the watch", false, ::finishRegistration)
-        section("Advanced")
-        row("Copy setup command", "For a computer already set up with Android debugging.") {
+        copy("With USB debugging enabled, connect this phone to a computer running ADB. Copy and run the command below, then open Devices in Pebble.")
+        val command = PebbleRegistrationService.computerCommand()
+        add(body, text(this, command, 14, INK).apply { setTextIsSelectable(true) }, 16)
+        action("Copy setup command", true) {
             getSystemService(android.content.ClipboardManager::class.java)
-                .setPrimaryClip(android.content.ClipData.newPlainText("Pebble setup", PebbleRegistrationService.computerCommand()))
+                .setPrimaryClip(android.content.ClipData.newPlainText("Pebble setup", command))
             report("Setup command copied.")
         }
+        action("I’ve run the command", false, ::finishRegistration)
+        connectionPanel()
     }
+
     private fun health() {
         val available = HealthConnectClient.getSdkStatus(this) == HealthConnectClient.SDK_AVAILABLE
         val source = HealthSync.selectedSource(this)
@@ -449,7 +611,9 @@ class MainActivity : FragmentActivity() {
         row("Watch behavior", "Touch controls, display appearance, always-on display and background activity.") { navigate("Watch") }
         row("Watch update", "Check the installed version and send an update from this phone.") { navigate("Update") }
         section("Help")
-        if (watchName != null) row("Pebble connection setup", "Review the steps for linking the official Pebble app.") { navigate("Setup") }
+        if (watchName != null) {
+            row("Pebble connection setup", "Check or repair the link to the official Pebble app.") { navigate("Setup") }
+        }
         if (prefs.getBoolean("pebbleAdded", false)) {
             row("Name in Pebble", "In Devices, use Rename in the watch’s menu.", ::openPebble)
         }
@@ -504,7 +668,7 @@ class MainActivity : FragmentActivity() {
         }
         row(watchName, version)
         if (state.bundled) {
-            row("Included with this phone app", "${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})")
+            row("Included watch app", "Build ${state.bundledVersion}")
         }
         if (state.notice.isNotBlank()) {
             report(state.notice)
@@ -529,8 +693,9 @@ class MainActivity : FragmentActivity() {
             }
             installed == null -> copy("The watch needs to be connected to this phone through Wear OS.")
             installed <= 0 -> copy("This watch app predates phone updates. Sideload the latest Pebble Full watch APK once, then refresh here. Future updates can be sent from this phone.")
-            installed == BuildConfig.VERSION_CODE -> copy("Your watch is up to date. It confirmed the installed version.")
-            installed > BuildConfig.VERSION_CODE -> copy("Your watch already has a newer version of Pebble Full.")
+            !state.bundled -> copy("This phone app doesn’t include a watch update.")
+            installed == state.bundledVersion -> copy("Your watch is up to date. It confirmed the installed version.")
+            installed > state.bundledVersion -> copy("Your watch already has a newer version of Pebble Full.")
             state.awaitingApproval -> {
                 section("Waiting for approval")
                 copy("Open Pebble Full on your watch and approve the installation. Once it finishes, refresh to confirm the installed version.")
@@ -746,42 +911,78 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun runWatchTask(task: suspend () -> Unit) {
-        if (updatingWatch) return
+        if (updatingWatch) {
+            return
+        }
         updatingWatch = true
-        report("Contacting your watch…")
+        if (page == "Setup") {
+            message = ""
+        } else {
+            report("Contacting your watch…")
+        }
         lifecycleScope.launch {
             try {
                 withTimeout(15000) { task() }
             } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
-                report("The watch didn’t respond. Open Pebble on the watch and try again.")
+                report("The watch didn’t respond. Open $appName on the watch and try again.")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                report("Couldn’t update the watch. Check the connection and install matching Pebble Full versions.")
+                report("Couldn’t reach the watch. Open $appName on the watch and check the Wear OS connection.")
             } finally {
                 updatingWatch = false
+                if (page == "Setup" && foreground) {
+                    render()
+                }
             }
         }
     }
 
-    private fun setPhoneConnection(enabled: Boolean) {
+    private fun setPhoneConnection(enabled: Boolean, repair: Boolean = false) {
         val node = prefs.getString("watch", null) ?: return
-        if (updatingWatch) return
+        if (updatingWatch || findingWatch) {
+            return
+        }
         if (!enabled) {
-            if (!toggleBridge(false)) return
+            if (!toggleBridge(false)) {
+                return
+            }
             render()
         }
         runWatchTask {
             val capabilities = Wearable.getCapabilityClient(this).getAllCapabilities(CapabilityClient.FILTER_REACHABLE).await()
             val configurable = capabilities[WatchOptions.CAPABILITY]?.nodes?.any { it.id == node } == true
             val legacy = capabilities["pebble_firmware"]?.nodes?.any { it.id == node } == true
-            if (configurable) {
-                watchRequest(node, WatchOptions.CONNECTION) { putBoolean(WatchOptions.CONNECTION, enabled) }
-            } else if (!legacy) {
-                report(if (enabled) "Open Pebble on your watch and try again." else "Phone connection is off. The watch is out of reach.")
+            if (node != prefs.getString("watch", null)) {
                 return@runWatchTask
             }
-            if (enabled) toggleBridge(true) else report("Phone connection turned off.")
+            if (configurable) {
+                val reply = watchRequest(node, WatchOptions.CONNECTION) { putBoolean(WatchOptions.CONNECTION, enabled) }
+                if (reply.containsKey(WatchOptions.CONNECTION) && reply.getBoolean(WatchOptions.CONNECTION) != enabled) {
+                    report("The watch couldn’t change its connection. Open $appName on the watch and retry.")
+                    return@runWatchTask
+                }
+            } else if (!legacy) {
+                report(if (enabled) { "Open $appName on the selected watch, keep it nearby and retry." } else { "Phone connection is off. The watch is out of reach." })
+                return@runWatchTask
+            }
+            if (node != prefs.getString("watch", null)) {
+                return@runWatchTask
+            }
+            when {
+                !enabled -> report("Phone connection turned off.")
+                repair -> {
+                    if (RelayService.retry(this)) {
+                        report("Watch reached. Open Devices in Pebble and select the watch to reconnect.")
+                    } else {
+                        report("Couldn’t start the phone connection. Check the app’s permissions and retry.")
+                    }
+                }
+                toggleBridge(true) -> message = ""
+            }
+            render()
+        }
+        if (page == "Setup") {
             render()
         }
     }
@@ -808,10 +1009,17 @@ class MainActivity : FragmentActivity() {
         }
     }
     private fun chooseWatch() {
-        if (findingWatch || updatingWatch) return
+        if (findingWatch || updatingWatch || (page == "Setup" && pairing.state.value.busy)) {
+            return
+        }
         findingWatch = true
         val origin = page
-        report("Looking for your watch…")
+        if (page == "Setup") {
+            message = ""
+            render()
+        } else {
+            report("Looking for your watch…")
+        }
         lifecycleScope.launch {
             try {
                 val nodes = withTimeout(8000) {
@@ -822,12 +1030,12 @@ class MainActivity : FragmentActivity() {
                 }
                 if (page != origin) return@launch
                 when (nodes.size) {
-                    0 -> report("We couldn’t find your watch. Open Pebble Full on the watch and keep it nearby.")
+                    0 -> report("No watch found. Open $appName on the watch and check that it’s paired with this phone.")
                     1 -> selectWatch(nodes.first())
                     else -> {
                         report("Choose the watch you want to use.")
                         AlertDialog.Builder(this@MainActivity).setTitle("Choose your watch")
-                            .setItems(nodes.map { it.displayName }.toTypedArray()) { _, i -> selectWatch(nodes[i]) }
+                            .setItems(nodes.map { it.displayName }.toTypedArray()) { _, index -> selectWatch(nodes[index]) }
                             .setNegativeButton("Cancel", null).show()
                     }
                 }
@@ -837,111 +1045,107 @@ class MainActivity : FragmentActivity() {
                 throw cancelled
             } catch (error: Exception) {
                 if (page == origin) report("Couldn’t search for your watch. Check Wear OS pairing and Google Play services.")
-            } finally { findingWatch = false }
+            } finally {
+                findingWatch = false
+                if (page == "Setup" && foreground) {
+                    render()
+                }
+            }
         }
     }
     private fun selectWatch(node: Node) {
         val previous = prefs.getString("watch", null)
-        if (previous != null && previous != node.id && prefs.getBoolean("relay", false)) toggleBridge(false)
+        if (previous != node.id) {
+            if (prefs.getBoolean("relay", false) && !toggleBridge(false)) {
+                return
+            }
+            pairing.reset()
+            directRegistrationNode = null
+            prefs.edit().remove("pebbleAdded").remove("pebbleConfirmed").remove("linked")
+                .remove("relayStatus").remove("lastError").apply()
+        }
         prefs.edit().putString("watch", node.id).putString("watchName", node.displayName).apply()
         navigate(if (page == "Update") { "Update" } else { "Setup" })
     }
+
     private fun finishRegistration() {
-        prefs.edit().putBoolean("pebbleAdded", true).apply()
-        navigate(if (isLinked()) "Overview" else "Setup")
-    }
-    private fun pebbleInstalled() = packageManager.getLaunchIntentForPackage(pebblePackage) != null
-    private fun openPebble() {
-        val launch = packageManager.getLaunchIntentForPackage(pebblePackage)
-        if (launch == null) openLink("https://repebble.com/app") else startActivity(launch)
-    }
-    private fun openLink(url: String) {
-        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-        catch (_: android.content.ActivityNotFoundException) { report("Open this address in a browser: $url") }
-    }
-    private fun setupPebble() {
-        val patchedSetup = Intent().setClassName(pebblePackage, "$pebblePackage.debug.WearSetupActivity")
-        if (packageManager.resolveActivity(patchedSetup, 0) == null) {
-            navigate("Shizuku")
-            return
+        if (prefs.contains("watch") && prefs.getBoolean("relay", false)) {
+            prefs.edit().putBoolean("pebbleAdded", true).apply()
         }
-        try { setup.launch(patchedSetup) }
-        catch (_: android.content.ActivityNotFoundException) { navigate("Shizuku") }
-        catch (_: SecurityException) { navigate("Shizuku") }
+        pairing.reset()
+        navigate("Setup")
     }
-    private fun hasPebbleReceiver(): Boolean = try {
-        val receiver = packageManager.getReceiverInfo(PebbleRegistrationService.RECEIVER, 0)
-        receiver.enabled && receiver.exported
+
+    private fun pebbleInstalled() = packageManager.getLaunchIntentForPackage(pebblePackage) != null
+
+    private fun pebbleStopped(): Boolean = try {
+        val info = packageManager.getApplicationInfo(pebblePackage, 0)
+        info.flags and android.content.pm.ApplicationInfo.FLAG_STOPPED != 0
     } catch (_: PackageManager.NameNotFoundException) {
         false
     }
-    private fun shizukuVersion(): Int = if (Shizuku.pingBinder()) {
-        runCatching { Shizuku.getVersion() }.getOrDefault(0)
-    } else 0
 
-    private fun connectWithShizuku() {
-        if (registeringWatch) return
-        if (shizukuVersion() < ShizukuRegistration.MIN_VERSION) {
-            render()
-            return
+    private fun openPebble() {
+        val launch = packageManager.getLaunchIntentForPackage(pebblePackage)
+        if (launch == null) {
+            openLink("https://repebble.com/app")
+        } else {
+            launchApp(launch)
         }
+    }
+
+    private fun launchApp(intent: Intent) {
         try {
-            when {
-                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> {
-                    waitingForShizuku = false
-                    registerThroughShizuku()
-                }
-                Shizuku.shouldShowRequestPermissionRationale() ->
-                    report("Allow Pebble Full in Shizuku’s authorized apps, then try again.")
-                else -> {
-                    waitingForShizuku = true
-                    Shizuku.requestPermission(shizukuPermissionRequest)
-                }
-            }
-        } catch (_: RuntimeException) {
-            waitingForShizuku = false
-            report("Open Shizuku, check that it’s running, and try again.")
+            startActivity(intent)
+        } catch (_: android.content.ActivityNotFoundException) {
+            report("The app is unavailable. Check that it’s installed and enabled.")
+        } catch (_: SecurityException) {
+            report("Android couldn’t open the app. Try opening it from your home screen.")
         }
     }
 
-    private fun registerThroughShizuku() {
-        if (registeringWatch || !hasPebbleReceiver()) return
-        if (!prefs.contains("watch") || !prefs.getBoolean("relay", false)) {
-            navigate("Setup")
-            report("Choose your watch and turn on the phone connection first.")
-            return
-        }
-        registeringWatch = true
-        report("Adding your watch to Pebble…")
-        lifecycleScope.launch {
-            try {
-                val bridgeReady = RelayService.restoreIfEnabled(this@MainActivity) && withTimeoutOrNull(5000) {
-                    while (!RelayService.isListening()) delay(50)
-                    true
-                } == true
-                if (!bridgeReady) {
-                    if (page == "Shizuku") report("The phone connection couldn’t start. Turn it off and on in Settings, then try again.")
-                    return@launch
-                }
-                val sent = ShizukuRegistration.addWatch()
-                if (sent) {
-                    if (page == "Shizuku") finishRegistration()
-                    else prefs.edit().putBoolean("pebbleAdded", true).apply()
-                } else if (page == "Shizuku") {
-                    report("Pebble couldn’t receive the setup request. Check Shizuku and try again.")
-                }
-            } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
-                if (page == "Shizuku") report("Shizuku took too long to respond. Check that it’s running and try again.")
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                android.util.Log.w("PebbleRegistration", "Shizuku registration failed", error)
-                if (page == "Shizuku") report("Couldn’t add the watch. Check Pebble Full’s access in Shizuku and try again.")
-            } finally {
-                registeringWatch = false
-            }
+    private fun openLink(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: android.content.ActivityNotFoundException) {
+            report("Open this address in a browser: $url")
         }
     }
+
+    private fun directSetupIntent(): Intent? {
+        // The optional WearSetupActivity in the patched Pebble client always targets port 12344.
+        if (Wire.PORT != 12344) {
+            return null
+        }
+        val intent = Intent().setClassName(pebblePackage, "$pebblePackage.debug.WearSetupActivity")
+        val activity = packageManager.resolveActivity(intent, 0)?.activityInfo ?: return null
+        return intent.takeIf { activity.enabled && activity.exported }
+    }
+
+    private fun openDirectSetup(intent: Intent) {
+        if (!RelayService.isListening()) {
+            report("Wait for the phone connection to start or tap Repair connection.")
+            return
+        }
+        directRegistrationNode = prefs.getString("watch", null) ?: return
+        try {
+            setup.launch(intent)
+        } catch (_: android.content.ActivityNotFoundException) {
+            directRegistrationNode = null
+            report("Pebble’s setup screen is unavailable. Try Shizuku instead.")
+        } catch (_: SecurityException) {
+            directRegistrationNode = null
+            report("Pebble blocked direct setup. Try Shizuku instead.")
+        }
+    }
+
+    private fun hasPebbleReceiver(): Boolean = try {
+        val receiver = packageManager.getReceiverInfo(PebbleRegistrationService.RECEIVER, 0)
+        receiver.applicationInfo.enabled && receiver.enabled && receiver.exported
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
+    }
+
     private fun grantHealth() {
         if (HealthConnectClient.getSdkStatus(this) != HealthConnectClient.SDK_AVAILABLE) { report("Install or update Health Connect, then grant access here."); return }
         try { permissions.launch(HealthSync.permissions) }
