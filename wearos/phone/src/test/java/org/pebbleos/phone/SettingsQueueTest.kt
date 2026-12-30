@@ -2,8 +2,24 @@ package org.pebbleos.phone
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.pebbleos.bridge.WatchOptions
 
 class SettingsQueueTest {
+    @Test fun disablingAdaptiveMotionSurvivesARetryAlongsideAdaptiveSleep() {
+        val queue = SettingsQueue<Boolean>()
+        assertTrue(WatchOptions.DEFAULT_ADAPTIVE_MOTION)
+        queue.submit(WatchOptions.ADAPTIVE_MOTION, false)
+        assertEquals(false, queue.start())
+        queue.submit(WatchOptions.ADAPTIVE_SLEEP, true)
+        queue.finish(false)
+        assertEquals(listOf(true, false), queue.changes)
+        assertEquals(true, queue.start())
+        queue.finish(true)
+        assertEquals(false, queue.start())
+        queue.finish(true)
+        assertTrue(queue.isEmpty)
+    }
+
     @Test fun editsDuringSaveAreKeptAndLatestValueWins() {
         val queue = SettingsQueue<String>()
         queue.submit("date", "off")

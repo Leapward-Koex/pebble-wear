@@ -1097,6 +1097,21 @@ class MainActivity : FragmentActivity() {
                     }
                 }.setNegativeButton("Cancel", null).show()
         }
+        if (options.containsKey(WatchOptions.ADAPTIVE_MOTION)) {
+            val adaptiveMotion = options.getBoolean(WatchOptions.ADAPTIVE_MOTION, WatchOptions.DEFAULT_ADAPTIVE_MOTION)
+            val detail = if (adaptiveMotion) {
+                "Send fewer motion readings when apps only need gestures. Turn off if an app or watchface misses movement."
+            } else {
+                "Sending every motion reading for compatibility. Turn on to save battery."
+            }
+            add(body, toggle(this, "Adaptive motion", detail, adaptiveMotion) {
+                editSetting(WatchOptions.ADAPTIVE_MOTION) {
+                    putBoolean(WatchOptions.ADAPTIVE_MOTION, !adaptiveMotion)
+                }
+            }, 8)
+        } else {
+            row("Adaptive motion", "Update the watch app to use this battery setting.") { navigate("Update") }
+        }
         val keepRunning = options.getBoolean(WatchOptions.KEEP_RUNNING)
         add(body, toggle(this, "Keep apps running with screen off", if (keepRunning) "Timers stay active and use more battery." else "Pebble returns to its watch face and sleeps when idle.", keepRunning) {
             editSetting(WatchOptions.KEEP_RUNNING) {

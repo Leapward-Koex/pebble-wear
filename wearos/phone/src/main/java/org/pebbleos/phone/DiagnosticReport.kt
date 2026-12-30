@@ -15,8 +15,15 @@ internal data class DiagnosticReading(
     val saver: Boolean,
     val continuous: Boolean,
     val renderMode: String,
-    val ambientMode: String
-)
+    val ambientMode: String,
+    val adaptiveMotion: Boolean? = null
+) {
+    val motionSetting: String get() = when (adaptiveMotion) {
+        true -> "On"
+        false -> "Off · compatibility"
+        null -> "Unavailable"
+    }
+}
 
 internal class DiagnosticInterval(val start: DiagnosticReading, val end: DiagnosticReading) {
     fun delta(key: String): Long? {
@@ -149,6 +156,7 @@ internal data class DiagnosticReport(
                         "Thermal status" to transition(thermal(start.thermal), thermal(end.thermal)),
                         "Power saver" to transition(onOff(start.saver), onOff(end.saver)),
                         "Display mode" to transition(start.renderMode, end.renderMode),
+                        "Adaptive motion" to transition(start.motionSetting, end.motionSetting),
                         "Always-on mode" to transition(start.ambientMode, end.ambientMode),
                         "Continuous session" to transition(onOff(start.continuous), onOff(end.continuous))
                     )

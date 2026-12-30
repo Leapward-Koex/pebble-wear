@@ -49,6 +49,8 @@ public final class WatchOptions {
     public static final String RUNNING_APPS = "runningApps";
     public static final String ACTIVE_APP = "activeApp";
     public static final String ADAPTIVE_SLEEP = "adaptiveSleep";
+    public static final String ADAPTIVE_MOTION = "adaptiveMotion";
+    public static final boolean DEFAULT_ADAPTIVE_MOTION = true;
     public static final int MAX_RUNNING_APPS = 24;
     public static final String CONNECTION = "phone";
     public static final String REVIEW_PERMISSIONS = "reviewPermissions";

@@ -8,7 +8,7 @@ public final class BackupSettings {
     private static final String PROFILE = "profile.";
     private static final Set<String> FLAGS = new HashSet<>(Arrays.asList(WatchOptions.TOUCH_ONLY, WatchOptions.AOD_DATE,
             WatchOptions.AOD_BATTERY, WatchOptions.KEEP_RUNNING, WatchOptions.ADAPTIVE_SLEEP,
-            WatchOptions.FREQUENT_APPS));
+            WatchOptions.FREQUENT_APPS, WatchOptions.ADAPTIVE_MOTION));
     private static final Set<String> STYLES = new HashSet<>(Arrays.asList(WatchOptions.DISPLAY, WatchOptions.GESTURE_UP,
             WatchOptions.GESTURE_DOWN, WatchOptions.SCALING, WatchOptions.COLOUR, WatchOptions.AOD_MODE,
             WatchOptions.LAUNCHER_LAYOUT, AmbientStyle.KEY));

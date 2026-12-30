@@ -54,6 +54,14 @@ public class BackupWireTest {
         assertThrows(IOException.class, () -> BackupSettings.decode(unknown.toByteArray()));
     }
 
+    @Test public void adaptiveMotionRetainsCompatibilityModeAndDefaultsOnForOlderBackups() throws Exception {
+        var previous = BackupSettings.decode(BackupSettings.encode(SETTINGS));
+        assertEquals(true, previous.getOrDefault(WatchOptions.ADAPTIVE_MOTION, WatchOptions.DEFAULT_ADAPTIVE_MOTION));
+        var disabled = Map.of(WatchOptions.ADAPTIVE_MOTION, false);
+        assertEquals(disabled, BackupSettings.decode(BackupSettings.encode(disabled)));
+        assertThrows(IOException.class, () -> BackupSettings.encode(Map.of(WatchOptions.ADAPTIVE_MOTION, "false")));
+    }
+
     @Test public void launcherPreferencesAreOptionalAndValidated() throws Exception {
         var older = Map.of(WatchOptions.TOUCH_ONLY, true);
         assertEquals(older, BackupSettings.decode(BackupSettings.encode(older)));

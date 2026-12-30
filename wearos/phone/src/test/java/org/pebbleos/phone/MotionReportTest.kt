@@ -50,6 +50,20 @@ class MotionReportTest {
         assertEquals("Double tap", result.value("Gestures requested"))
     }
 
+    @Test fun identifiesAdaptiveAndCompatibilityRunsAndPreservesOlderReadings() {
+        fun withMode(enabled: Boolean) = phases.map { (start, end) ->
+            start.copy(adaptiveMotion = enabled) to end.copy(adaptiveMotion = enabled)
+        }
+        val adaptive = withMode(true)
+        val compatibility = withMode(false)
+        assertEquals("On", MotionReport.create(adaptive).value("Adaptive motion"))
+        assertEquals("Off · compatibility", MotionReport.create(compatibility).value("Adaptive motion"))
+        assertEquals("Unavailable", MotionReport.create(phases).value("Adaptive motion"))
+        val mixed = MotionReport.create(adaptive.take(1) + compatibility.drop(1))
+        assertEquals("Inconclusive", mixed.value("A → B · Stop forwarding"))
+        assertTrue(mixed.note.contains("Adaptive motion changed"))
+    }
+
     @Test fun failedMotionControlsMarkTheComparisonInconclusive() {
         val incompleteRuns = listOf(
             listOf(first to second.edit(MOTION to 15), phases[1], phases[2]),

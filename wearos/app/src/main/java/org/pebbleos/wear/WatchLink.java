@@ -131,6 +131,15 @@ public final class WatchLink extends WearableListenerService {
                 prefs.edit().putStringSet(command, new java.util.HashSet<>(names)).apply();
                 runtime.sleepOptionsChanged();
             }
+            case WatchOptions.ADAPTIVE_MOTION -> {
+                if (!BuildConfig.FULL_EMULATION || !(request.get(command) instanceof Boolean enabled)) {
+                    throw new IllegalArgumentException("Invalid motion setting");
+                }
+                if (prefs.getBoolean(command, WatchOptions.DEFAULT_ADAPTIVE_MOTION) != enabled) {
+                    prefs.edit().putBoolean(command, enabled).apply();
+                    runtime.adaptiveMotion(enabled);
+                }
+            }
             case WatchOptions.ADAPTIVE_SLEEP -> {
                 if (!(request.get(command) instanceof Boolean enabled)) {
                     throw new IllegalArgumentException("Invalid sleep setting");
@@ -162,6 +171,8 @@ public final class WatchLink extends WearableListenerService {
             reply.putInt(BackupWire.SCHEMA, BackupWire.VERSION);
             reply.putString(WatchOptions.ACTIVE_APP, prefs.getString(WatchOptions.ACTIVE_APP, ""));
             reply.putBoolean(WatchOptions.ADAPTIVE_SLEEP, prefs.getBoolean(WatchOptions.ADAPTIVE_SLEEP, false));
+            reply.putBoolean(WatchOptions.ADAPTIVE_MOTION,
+                    prefs.getBoolean(WatchOptions.ADAPTIVE_MOTION, WatchOptions.DEFAULT_ADAPTIVE_MOTION));
             reply.putStringArrayList(WatchOptions.RUNNING_APPS,
                     new java.util.ArrayList<>(prefs.getStringSet(WatchOptions.RUNNING_APPS, Set.of())));
         }
@@ -205,6 +216,10 @@ public final class WatchLink extends WearableListenerService {
         var prefs = context.getSharedPreferences(RuntimeService.PREFS, MODE_PRIVATE);
         reply.putString(WatchOptions.DISPLAY, prefs.getString(WatchOptions.DISPLAY, RenderPolicy.DEFAULT_MODE));
         reply.putString(WatchOptions.AOD_MODE, prefs.getString(WatchOptions.AOD_MODE, WatchOptions.DEFAULT_AOD_MODE));
+        if (BuildConfig.FULL_EMULATION) {
+            reply.putBoolean(WatchOptions.ADAPTIVE_MOTION,
+                    prefs.getBoolean(WatchOptions.ADAPTIVE_MOTION, WatchOptions.DEFAULT_ADAPTIVE_MOTION));
+        }
         PowerManager power = context.getSystemService(PowerManager.class);
         reply.putInt(DiagnosticWire.THERMAL, power.getCurrentThermalStatus());
         reply.putBoolean(DiagnosticWire.SAVER, power.isPowerSaveMode());

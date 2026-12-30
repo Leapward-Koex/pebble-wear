@@ -13,6 +13,40 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public final class OptionsTest {
+    @Test public void adaptiveMotionDefaultsOnAndPersistsCompatibilityMode() throws Exception {
+        org.junit.Assume.assumeTrue(BuildConfig.FULL_EMULATION);
+        var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        var prefs = context.getSharedPreferences(RuntimeService.PREFS, 0);
+        String key = WatchOptions.ADAPTIVE_MOTION;
+        boolean present = prefs.contains(key);
+        boolean previous = prefs.getBoolean(key, WatchOptions.DEFAULT_ADAPTIVE_MOTION);
+        try {
+            prefs.edit().remove(key).apply();
+            var read = new DataMap();
+            read.putString(WatchOptions.COMMAND, "read");
+            assertTrue(WatchLink.applyOptions(context, read).getBoolean(key));
+            var set = new DataMap();
+            set.putString(WatchOptions.COMMAND, key);
+            for (boolean enabled : new boolean[]{false, true}) {
+                set.putBoolean(key, enabled);
+                var response = WatchLink.applyOptions(context, DataMap.fromByteArray(set.toByteArray()));
+                assertEquals(enabled, response.getBoolean(key, !enabled));
+                assertEquals(enabled, prefs.getBoolean(key, !enabled));
+                assertEquals(enabled, WatchLink.applyOptions(context, read).getBoolean(key, !enabled));
+                set.putString(key, "invalid");
+                assertThrows(IllegalArgumentException.class, () -> WatchLink.applyOptions(context, set));
+                assertEquals(enabled, prefs.getBoolean(key, !enabled));
+            }
+        } finally {
+            if (present) {
+                prefs.edit().putBoolean(key, previous).apply();
+            } else {
+                prefs.edit().remove(key).apply();
+            }
+            RuntimeBridge.INSTANCE.adaptiveMotion(previous);
+        }
+    }
+
     @Test public void launcherOpensPebbleAndPhoneCanRequestWatchAccess() throws Exception {
         var instrumentation = InstrumentationRegistry.getInstrumentation();
         var context = instrumentation.getTargetContext();

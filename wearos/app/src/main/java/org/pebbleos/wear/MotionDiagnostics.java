@@ -60,6 +60,12 @@ final class MotionDiagnostics implements MotionTrial.Host {
         }
     }
 
+    static void motionSettingChanged() {
+        if (current != null) {
+            current.trial.finish("Adaptive motion changed. Start a new test with the same setting throughout.");
+        }
+    }
+
     static DataMap handle(String owner, DataMap request) throws IOException {
         String command = request.getString(WatchOptions.COMMAND, "");
         String id = request.getString(TEST_ID, "");

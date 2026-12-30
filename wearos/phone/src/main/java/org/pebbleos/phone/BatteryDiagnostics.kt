@@ -282,7 +282,12 @@ internal class BatteryDiagnostics(private val application: Application) : Androi
             saver = reply.getBoolean(SAVER),
             continuous = reply.getBoolean(CONTINUOUS),
             renderMode = reply.getString(WatchOptions.DISPLAY, "Unknown"),
-            ambientMode = reply.getString(WatchOptions.AOD_MODE, "Unknown")
+            ambientMode = reply.getString(WatchOptions.AOD_MODE, "Unknown"),
+            adaptiveMotion = if (reply.containsKey(WatchOptions.ADAPTIVE_MOTION)) {
+                reply.getBoolean(WatchOptions.ADAPTIVE_MOTION)
+            } else {
+                null
+            }
         )
     }
 

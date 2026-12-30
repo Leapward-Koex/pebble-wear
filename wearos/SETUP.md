@@ -80,6 +80,19 @@ For optional health history, choose **Health** and grant the Health Connect perm
 
 You can review watch access under **Settings → Watch behavior → Watch permissions**. The default mode returns to the watch face and parks PebbleOS during sleep. **Keep apps running with screen off** keeps the guest active for longer-running timers and demos. See [sleep and timers](SESSION_EXECUTION.md).
 
+## Adaptive motion
+
+Build 33 turns on **Settings → Watch behavior → Battery & performance →
+Adaptive motion** by default. When a Pebble app only requests shake or
+double-tap gestures, the watch detects them locally and forwards each
+gesture immediately. It also sends about two samples per second to keep
+the last reading available to PebbleOS. Apps that request a raw stream or
+an on-demand reading still receive full-rate samples for those requests.
+
+If a watchface responds slowly to movement, turn **Adaptive motion** off
+to send every reading again. The change takes effect on the connected
+watch without restarting Pebble.
+
 ## Battery diagnostics
 
 ### Everyday use
@@ -111,7 +124,7 @@ awake and times three 15-second intervals, with a short pause between them.
 
 | Phase | Watch app accelerometer | Motion sent to PebbleOS |
 | --- | --- | --- |
-| A | Normal sampling and gesture detection | Yes, when requested |
+| A | Normal sampling and gesture detection | Uses the current Adaptive motion setting |
 | B | Normal sampling and gesture detection | No |
 | C | Sampling paused | No |
 
@@ -119,6 +132,10 @@ The watch automatically restores motion input and its previous screen policy
 on completion, cancellation, leaving the face or a connection timeout. If
 the phone disappears, the watch stops the test after 13 seconds without a
 status request. No motion settings are saved.
+
+To compare forwarding modes, run the test once with **Adaptive motion**
+on and once with it off. Compare phase A across the two reports using
+**Saved tests → Compare with**. Changing the setting during a test cancels it.
 
 **Copy report** includes all three phases. A → B shows the CPU change when
 forwarding stops. B → C shows the additional change when sampling stops.

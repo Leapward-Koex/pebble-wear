@@ -10,6 +10,7 @@ import android.view.Surface;
 import android.view.WindowManager;
 import com.google.android.gms.wearable.DataMap;
 import org.pebbleos.bridge.DiagnosticWire;
+import org.pebbleos.bridge.WatchOptions;
 import java.util.concurrent.Executors;
 
 /** Raw hardware is leased by Pebble app requests and released at every UI suspension. */
@@ -39,6 +40,10 @@ final class HardwareBroker implements SensorEventListener {
     private final java.util.concurrent.ExecutorService audio = Executors.newCachedThreadPool();
     HardwareBroker(Context context, RuntimeBridge bridge) {
         this.context = context.getApplicationContext(); this.bridge = bridge;
+        if (BuildConfig.FULL_EMULATION) {
+            adaptiveMotion(context.getSharedPreferences(RuntimeService.PREFS, Context.MODE_PRIVATE)
+                    .getBoolean(WatchOptions.ADAPTIVE_MOTION, WatchOptions.DEFAULT_ADAPTIVE_MOTION));
+        }
         sensors = context.getSystemService(SensorManager.class);
         accelerometer = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         rotation = sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
@@ -62,12 +67,18 @@ final class HardwareBroker implements SensorEventListener {
         this.visible = visible;
         budgetChanged();
     }
+    void adaptiveMotion(boolean enabled) {
+        motion.adaptive(BuildConfig.FULL_EMULATION && enabled);
+    }
+    private void resetGestures() {
+        lastTap = lastPeak = 0;
+        lastMagnitude = Float.NaN;
+    }
     void motionPhase(int phase) {
         boolean wasForwarding = motion.forwards();
         motion.phase(phase, SystemClock.elapsedRealtimeNanos());
         if (!wasForwarding && motion.forwards()) {
-            lastTap = lastPeak = 0;
-            lastMagnitude = Float.NaN;
+            resetGestures();
         }
         refreshSensors();
         if (accelerometer != null && registeredRate == 0 && motionRate() > 0) {
@@ -109,6 +120,10 @@ final class HardwareBroker implements SensorEventListener {
     private void refreshSensors() {
         int rate = motionRate();
         if (accelerometer != null && rate != registeredRate) {
+            if (BuildConfig.FULL_EMULATION && registeredRate == 0) {
+                motion.resume(SystemClock.elapsedRealtimeNanos());
+                resetGestures();
+            }
             sensors.unregisterListener(this, accelerometer);
             registeredRate = 0;
             if (rate > 0 && sensors.registerListener(this, accelerometer, rate, Math.min(200000, rate * 5), main)) {
@@ -124,38 +139,63 @@ final class HardwareBroker implements SensorEventListener {
             registeredCompass = wantCompass;
         }
     }
+    private int detectGesture(float[] values) {
+        float magnitude = (float) Math.sqrt(values[0] * values[0] + values[1] * values[1] + values[2] * values[2]);
+        long now = SystemClock.elapsedRealtime();
+        int gesture = 0;
+        if (gestures != 0 && Math.abs(magnitude - lastMagnitude) > 12 && now - lastPeak > 180) {
+            if ((gestures & 2) != 0 && now - lastTap < 500) {
+                gesture = 2;
+            } else if ((gestures & 1) != 0) {
+                gesture = 1;
+            }
+            lastTap = lastPeak = now;
+        }
+        lastMagnitude = magnitude;
+        return gesture;
+    }
     @Override public void onSensorChanged(SensorEvent event) {
         if (!visible || blocked) {
             return;
         }
         boolean acceleration = event.sensor.getType() == Sensor.TYPE_ACCELEROMETER;
-        if (acceleration && (registeredRate == 0 || !motion.accepts(event.timestamp))) {
-            return;
+        int gesture = 0;
+        if (acceleration) {
+            if (registeredRate == 0 || !motion.accepts(event.timestamp)) {
+                return;
+            }
+            sensorSamples++;
+            gesture = detectGesture(event.values);
+            if (!motion.shouldForward(event.timestamp, accelRate, peekUntil, gestures, gesture != 0)) {
+                return;
+            }
         }
         int rotationMode = context.getSystemService(WindowManager.class).getDefaultDisplay().getRotation();
         if (acceleration) {
-            sensorSamples++;
-            float x = event.values[0], y = event.values[1], z = event.values[2];
-            if (rotationMode == Surface.ROTATION_90) { float old = x; x = -y; y = old; }
-            else if (rotationMode == Surface.ROTATION_180) { x = -x; y = -y; }
-            else if (rotationMode == Surface.ROTATION_270) { float old = x; x = y; y = -old; }
+            float horizontal = event.values[0], vertical = event.values[1];
+            if (rotationMode == Surface.ROTATION_90) {
+                horizontal = -event.values[1];
+                vertical = event.values[0];
+            } else if (rotationMode == Surface.ROTATION_180) {
+                horizontal = -horizontal;
+                vertical = -vertical;
+            } else if (rotationMode == Surface.ROTATION_270) {
+                horizontal = event.values[1];
+                vertical = -event.values[0];
+            }
             // Pebble reports gravitational acceleration; Android's stationary proper force has opposite sign.
-            int px = mg(-x), py = mg(-y), pz = mg(-z), tap = 0;
-            float magnitude = (float)Math.sqrt(x*x + y*y + z*z);
-            long now = SystemClock.elapsedRealtime();
-            if (gestures != 0 && Math.abs(magnitude - lastMagnitude) > 12 && now - lastPeak > 180) {
-                int axis = Math.abs(px) > Math.abs(py) ? 1 : 2;
-                if (Math.abs(pz) > Math.max(Math.abs(px), Math.abs(py))) axis = 3;
-                int direction = (axis == 1 ? px : axis == 2 ? py : pz) >= 0 ? 1 : -1;
-                if ((gestures & 2) != 0 && now - lastTap < 500) tap = direction * (64 | axis);
-                else if ((gestures & 1) != 0) tap = direction * axis;
-                lastTap = now; lastPeak = now;
+            int pebbleX = mg(-horizontal), pebbleY = mg(-vertical), pebbleZ = mg(-event.values[2]);
+            int tap = 0;
+            if (gesture != 0) {
+                int axis = Math.abs(pebbleX) > Math.abs(pebbleY) ? 1 : 2;
+                if (Math.abs(pebbleZ) > Math.max(Math.abs(pebbleX), Math.abs(pebbleY))) {
+                    axis = 3;
+                }
+                int direction = (axis == 1 ? pebbleX : axis == 2 ? pebbleY : pebbleZ) >= 0 ? 1 : -1;
+                tap = direction * (gesture == 2 ? 64 | axis : axis);
             }
-            lastMagnitude = magnitude;
             long epochUs = System.currentTimeMillis() * 1000L - (SystemClock.elapsedRealtimeNanos() - event.timestamp) / 1000;
-            if (motion.forwards()) {
-                bridge.nativeAccel(epochUs, px, py, pz, tap);
-            }
+            bridge.nativeAccel(epochUs, pebbleX, pebbleY, pebbleZ, tap);
         } else {
             float[] matrix = new float[9], remapped = new float[9], angles = new float[3];
             SensorManager.getRotationMatrixFromVector(matrix, event.values);

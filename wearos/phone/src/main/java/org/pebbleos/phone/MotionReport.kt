@@ -70,6 +70,9 @@ internal object MotionReport {
         }
 
         val controls = buildList {
+            if (readings.any { it.adaptiveMotion != normal.start.adaptiveMotion }) {
+                add("Adaptive motion changed during the comparison.")
+            }
             if (windows.any { it.paused } || normal.start.counters[PARKS] != off.end.counters[PARKS]) {
                 add("QEMU paused during the comparison.")
             }
@@ -130,6 +133,7 @@ internal object MotionReport {
                     "PebbleOS running" to series { if (guestValid) { guestPercent(GUEST_RUN_MS) } else { MISSING } }
                 ),
                 "Motion · A → B → C" to listOf(
+                    "Adaptive motion" to transitions { it.motionSetting },
                     "Accelerometer callbacks" to series { samples(SENSOR_SAMPLES) },
                     "Samples sent to PebbleOS" to series { samples(MOTION) },
                     "On-demand requests" to series { delta(PEEK_REQUESTS)?.toString() ?: MISSING },

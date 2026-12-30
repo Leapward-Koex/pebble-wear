@@ -219,6 +219,8 @@ final class RuntimeBridge {
                 if (WatchBackups.recover(context)) {
                     pendingSnooze = -1;
                     sleepOptionsChanged();
+                    adaptiveMotion(context.getSharedPreferences(RuntimeService.PREFS, Context.MODE_PRIVATE)
+                            .getBoolean(WatchOptions.ADAPTIVE_MOTION, WatchOptions.DEFAULT_ADAPTIVE_MOTION));
                 }
             } catch (IOException interrupted) {
                 blocked = true;
@@ -466,6 +468,15 @@ final class RuntimeBridge {
 
     HardwareBroker motionHardware() {
         return uiActive && ready && !parked && !backupActive && foregroundType != 0 ? hardware : null;
+    }
+
+    void adaptiveMotion(boolean enabled) {
+        onMain(() -> {
+            if (hardware != null) {
+                MotionDiagnostics.motionSettingChanged();
+                hardware.adaptiveMotion(enabled);
+            }
+        });
     }
 
     boolean systemMenu() {
