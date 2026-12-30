@@ -117,6 +117,36 @@ usually omits the name. The bridge never guesses it from message text.
 The companion does not request notification-listener access or cancel Android notifications.
 Wear OS controls other apps’ native alerts. Calls, alarms and other Pebble traffic keep their existing paths.
 
+### Galaxy Watch7 mirroring with Shizuku (experimental)
+
+This optional phone helper uses the English menus in Galaxy Wearable and Galaxy Watch7 Manager.
+It works on the **active watch in Galaxy Wearable**. Check that the Watch7 is selected there
+before every run. Keep phone notifications and official Pebble forwarding enabled.
+
+1. On Android 11 or newer, start Shizuku 13 or later with wireless debugging on the phone.
+   This feature requires shell mode and refuses root mode. It is separate from watch registration.
+2. In the phone companion, open **Settings → Notifications → Phone setup → Galaxy Watch7 mirroring**.
+   Allow Shizuku access if prompted. **Choose apps** lists unique names from your phone launcher.
+   Choose one app already forwarding to PebbleOS for your first test.
+3. Select **Check switches** and review the app name and package. Tap **Start**. The helper opens
+   Galaxy Wearable, looks for **Watch settings → Notifications → App notifications**, and scrolls
+   through the visible list. Open this page yourself if the helper pauses. Keep the phone unlocked.
+   Return to Pebble to see the result. This check leaves switches unchanged.
+4. If the app shows **On**, use **Turn off mirroring** and confirm the selection. Send a real message
+   to test. The demo button tests Pebble delivery independently of Samsung mirroring.
+5. Use **Restore mirroring** to re-enable switches that the helper verified it turned off.
+   Previously disabled switches stay off. If a change is unconfirmed, inspect the switch manually.
+
+Each run handles at most eight apps and takes up to a minute. Leaving Galaxy Wearable stops the run
+when the helper sees another app. For best results, start at the top of the full app list with
+search closed. Different layouts, ambiguous names, device policies or Samsung updates can prevent
+automation. You can always manage the same switches manually. You can stop Shizuku after setup.
+
+The helper reads visible Samsung controls through a temporary shell UI automation session.
+It acts only on recognised links, app lists and switches. It does not request notification access
+or store screenshots. Verified changes are remembered on this phone for the selected watch.
+The helper runs only after confirmation. It cannot automatically detect later changes to Pebble forwarding.
+
 ## Adaptive motion
 
 Build 33 turns on **Settings → Watch behavior → Battery & performance →

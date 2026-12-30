@@ -1094,6 +1094,11 @@ class MainActivity : FragmentActivity() {
             }
         }
         section("Phone setup")
+        if (packageManager.getLaunchIntentForPackage(GalaxySetupActivity.WEARABLE) != null) {
+            row("Galaxy Watch7 mirroring", "Check or change app switches in Galaxy Wearable with Shizuku.") {
+                startActivity(Intent(this, GalaxySetupActivity::class.java))
+            }
+        }
         row("Pebble app", "Manage which apps forward alerts to PebbleOS.", ::openPebble)
         val companions = listOf(
             "Galaxy Wearable" to "com.samsung.android.app.watchmanager",
