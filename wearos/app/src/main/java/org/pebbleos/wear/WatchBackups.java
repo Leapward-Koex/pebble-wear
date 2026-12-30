@@ -36,6 +36,7 @@ final class WatchBackups implements BackupWire.Watch {
     private final File staged;
     private final String kernelHash;
     private final String flashHash;
+    private final String compatibleBackupKernel;
     private Map<String, Object> settings;
 
     private WatchBackups(Context context) throws IOException {
@@ -46,6 +47,7 @@ final class WatchBackups implements BackupWire.Watch {
             var guest = QemuEngine.guestManifest(context);
             kernelHash = guest.getString("pebbleos.elf");
             flashHash = guest.getString("flash.bin");
+            compatibleBackupKernel = guest.optString("compatibleBackupKernel", null);
         } catch (JSONException invalid) {
             throw new IOException("Could not identify Pebble firmware.", invalid);
         }
@@ -158,7 +160,8 @@ final class WatchBackups implements BackupWire.Watch {
     }
 
     @Override public void prepare(File source) throws IOException {
-        settings = BackupSettings.decode(BackupArchive.extract(source, staged, kernelHash, flashHash));
+        settings = BackupSettings.decode(BackupArchive.extract(source, staged, kernelHash, flashHash,
+                compatibleBackupKernel));
     }
 
     @Override public void commit() throws IOException {

@@ -10,9 +10,9 @@ tools="$ANDROID_HOME/build-tools/36.0.0"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# Refuse a stale prebuilt guest if the native source inputs have changed.
-inputs=$(sha256sum firmware/pebbleos.patch tools/wearos/{build_emulator.py,build_guest.py,build_shared_display.py,prepare_firmware.sh,emulation-sources.json,native/shared_frame.c,qemu/android.patch} | sha256sum)
-if [[ "${inputs%% *}" != 12b1c95cc576c2e63f0e22a0e51ad0e1febf288389dff947f72ffec4253d8822 ]]; then
+# Only QEMU and its framebuffer reader come from the pinned upstream APK.
+inputs=$(sha256sum tools/wearos/{build_emulator.py,build_shared_display.py,emulation-sources.json,native/shared_frame.c,qemu/android.patch} | sha256sum)
+if [[ "${inputs%% *}" != 23c7ba70a0aa56cdabe6c8ae627661404215f9dd2ab60baa636103d3f4b35767 ]]; then
   echo 'Native inputs changed. Build from source and update the reviewed Preview bundle.' >&2
   exit 1
 fi
@@ -32,7 +32,22 @@ for abi in arm64-v8a armeabi-v7a; do
     unzip -p "$source_apk" "lib/$abi/$library" > "$main/jniLibs/$abi/$library"
   done
 done
-unzip -q "$source_apk" assets/guest/{flash.bin,pebbleos.elf,keymaps/en-us,sha256.json} -d "$main"
+
+# The source build and the matching CI cache use the same guest directory.
+guest=wearos/app/src/main/assets/guest
+patch_hash=$(sha256sum firmware/pebbleos.patch)
+if [[ "$(jq -r '.patchSha256' "$guest/sha256.json")" != "${patch_hash%% *}" ]]; then
+  echo 'Missing or stale PebbleOS guest. Run tools/wearos/build_guest.py for this firmware patch.' >&2
+  exit 1
+fi
+guest_files=(flash.bin pebbleos.elf keymaps/en-us)
+for asset in "${guest_files[@]}"; do
+  expected=$(jq -er --arg file "$asset" '.[$file]' "$guest/sha256.json")
+  echo "$expected  $guest/$asset" | sha256sum --check --strict
+done
+for asset in "${guest_files[@]}" sha256.json; do
+  install -D -m 644 "$guest/$asset" "$main/assets/guest/$asset"
+done
 
 # These instrumentation suites also run on a plain JVM in the temporary checkout.
 watch_tests=java/org/pebbleos/wear
@@ -66,8 +81,11 @@ for apk in "$watch" "$phone"; do
   grep -F "name='org.pebbleos.full.preview' versionCode='$version_code' versionName='$version_name'" "$work/badging"
   unzip -tq "$apk"
 done
-for asset in lib/{arm64-v8a,armeabi-v7a}/libpebble{frame,qemu}.so assets/guest/{flash.bin,pebbleos.elf,keymaps/en-us,sha256.json}; do
+for asset in lib/{arm64-v8a,armeabi-v7a}/libpebble{frame,qemu}.so; do
   cmp <(unzip -p "$source_apk" "$asset") <(unzip -p "$watch" "$asset")
+done
+for asset in "${guest_files[@]}" sha256.json; do
+  cmp "$guest/$asset" <(unzip -p "$watch" "assets/guest/$asset")
 done
 
 mkdir -p preview-output

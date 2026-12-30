@@ -33,10 +33,16 @@ target branch. The upstream release workflow stays separate.
 
 The Gradle cache key uses the build scripts, Gradle properties and wrapper
 properties. The workflow separately caches the upstream v0.10.1 watch APK
-by SHA-256 and checks the digest even on a hit. Only QEMU, the frame reader
-and the PebbleOS guest files come from that APK.
+by SHA-256 and checks the digest even on a hit. Only QEMU and the frame
+reader come from that APK.
 
-If the native build inputs change, [the build script](../tools/wearos/build_preview.sh)
+The PebbleOS guest has a separate cache keyed by the firmware patch and
+build scripts. On a miss, [the guest build](../tools/wearos/build_ci_guest.sh)
+applies the patch to the pinned PebbleOS revision and builds it from source.
+Preview checks the patch fingerprint and guest file hashes before packaging,
+then compares the packaged files against the build output.
+
+If QEMU or frame reader inputs change, [the build script](../tools/wearos/build_preview.sh)
 stops. Rebuild the affected files from source and verify the replacement
 package before updating the download URL, package digest and source
 fingerprint together.

@@ -12,6 +12,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+PREVIEW_43_KERNEL = "de8da1ea2a157f3a5da98852b5f1bf59d2c38fd11bd2be774201dccd33319171"
+PREVIEW_43_FLASH = "1ec7f60be669323db5e0a69ca19183116a85cb5fd5ecbb47deb8e29451a1ffc8"
 
 
 def main():
@@ -43,6 +45,11 @@ def main():
 
     def run(*command):
         subprocess.run([str(arg) for arg in command], cwd=firmware, env=env, check=True)
+
+    # Refuse to stamp a stale checkout with a newer patch fingerprint.
+    patch = ROOT / "firmware/pebbleos.patch"
+    run("git", "apply", "--reverse", "--check", patch)
+    patch_hash = hashlib.sha256(patch.read_bytes()).hexdigest()
 
     moddable = firmware / "third_party/moddable/moddable"
     if not (moddable / "build/devices/pebble/host/manifest.json").is_file():
@@ -77,6 +84,10 @@ def main():
     shutil.copy2(keymap, output / "keymaps/en-us")
     files = ["pebbleos.elf", "flash.bin", "keymaps/en-us"]
     hashes = {name: hashlib.sha256((output / name).read_bytes()).hexdigest() for name in files}
+    # Only this reviewed firmware revision can restore pre-update Preview 43 backups.
+    hashes["patchSha256"] = patch_hash
+    if patch_hash == "705b06c039055b571391a1c5262b49298040ac055a4860fcc10aff902b119c3f" and hashes["flash.bin"] == PREVIEW_43_FLASH:
+        hashes["compatibleBackupKernel"] = PREVIEW_43_KERNEL
     (output / "sha256.json").write_text(json.dumps(hashes, indent=2) + "\n")
     print(f"Packaged PebbleOS guest in {output}")
 

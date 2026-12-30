@@ -14,6 +14,8 @@ public class BackupWireTest {
     @Rule public TemporaryFolder directory = new TemporaryFolder();
     private static final String KERNEL = "a".repeat(64);
     private static final String TEMPLATE = "b".repeat(64);
+    private static final String OLD_KERNEL = "de8da1ea2a157f3a5da98852b5f1bf59d2c38fd11bd2be774201dccd33319171";
+    private static final String OLD_FLASH = "1ec7f60be669323db5e0a69ca19183116a85cb5fd5ecbb47deb8e29451a1ffc8";
     private static final Map<String, Object> SETTINGS = Map.of(
             WatchOptions.TOUCH_ONLY, true, WatchOptions.AOD_DATE, false, AmbientStyle.KEY, AmbientStyle.DEFAULT,
             WatchOptions.GESTURE_UP, "menu", WatchOptions.SPACING, 6, "profile.Snow", "area,paper,6",
@@ -166,6 +168,35 @@ public class BackupWireTest {
             data.setLength(length - 1);
             assertThrows(IOException.class, () -> BackupWire.verify(archive));
         }
+    }
+
+    @Test public void preview43RestoreRequiresExplicitOptInAndIntactBackup() throws Exception {
+        File archive = directory.newFile(), staging = directory.newFile(), flash = image();
+        BackupArchive.write(archive, flash, OLD_KERNEL, OLD_FLASH, BackupSettings.encode(SETTINGS));
+        assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH));
+        assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH, KERNEL));
+        assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, TEMPLATE, OLD_KERNEL));
+        assertEquals(0, staging.length());
+        byte[] settings = BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH, OLD_KERNEL);
+        assertEquals(SETTINGS, BackupSettings.decode(settings));
+        assertEquals(UpdateWire.sha256(flash), UpdateWire.sha256(staging));
+        try (var data = new RandomAccessFile(archive, "rw")) {
+            int first = data.read();
+            data.seek(0);
+            data.write(first ^ 1);
+        }
+        assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH, OLD_KERNEL));
+    }
+
+    @Test public void migrationCannotAcceptOtherKernelsOrFlashTemplates() throws Exception {
+        File archive = directory.newFile(), staging = directory.newFile(), flash = image();
+        String unknown = "c".repeat(64);
+        BackupArchive.write(archive, flash, unknown, OLD_FLASH, BackupSettings.encode(SETTINGS));
+        assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH, OLD_KERNEL));
+        assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH, unknown));
+        BackupArchive.write(archive, flash, OLD_KERNEL, TEMPLATE, BackupSettings.encode(SETTINGS));
+        assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, TEMPLATE, OLD_KERNEL));
+        assertEquals(0, staging.length());
     }
 
     @Test public void roundTripKeepsAllFlashAndSettings() throws Exception {

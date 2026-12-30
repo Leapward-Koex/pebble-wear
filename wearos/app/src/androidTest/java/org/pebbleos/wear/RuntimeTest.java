@@ -51,9 +51,24 @@ public final class RuntimeTest {
             if (name.startsWith("native")) {
                 assertTrue("Pebble app did not receive host data\n" + logs,
                     logs.contains("WEAR_BRIDGE battery=37 steps=1234"));
+                // The host is at UTC+05:30. Its daily count is independent of the three
+                // measured hourly intervals, which do not cover midnight through now.
+                assertTrue("Local-day SDK queries lost the watch step total\n" + logs,
+                    logs.contains("WEAR_STEP_DAY sum=1234 available=1 full=1"));
                 assertTrue("Measured history did not reach ARM SDK APIs\n"+logs,logs.contains("WEAR_HISTORY bpm=80 sleep=1"));
                 assertTrue("Measured workouts did not reach ARM SDK APIs\n"+logs,logs.contains("WEAR_WORKOUTS walk=1 run=1"));
                 assertTrue("Protected step interval query failed\n"+logs,logs.contains("WEAR_STEPS_RANGE sum=321 available=1"));
+                long[] changed = values.clone();
+                changed[0] = 1235;
+                RuntimeBridge.INSTANCE.nativeSnapshot(new int[]{37, 0, 0, 3800, 25000}, changed, times, 19800, true);
+                SystemClock.sleep(1000);
+                try (var descriptor = instrumentation.getUiAutomation().executeShellCommand(
+                        "logcat -d --pid=" + RuntimeBridge.INSTANCE.firmwarePid() + " -s PebbleFirmware");
+                     var stream = new FileInputStream(descriptor.getFileDescriptor())) {
+                    String moved = new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                    assertTrue("Changed daily steps did not reach the movement handler\n" + moved,
+                            moved.contains("WEAR_MOVEMENT steps=1235"));
+                }
                 assertTrue("Grant precise alarm access before integration tests",
                     target.getSystemService(android.app.AlarmManager.class).canScheduleExactAlarms());
                 RuntimeBridge.INSTANCE.key(2, true); SystemClock.sleep(100); RuntimeBridge.INSTANCE.key(2, false);

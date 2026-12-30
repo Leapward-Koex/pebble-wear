@@ -531,7 +531,7 @@ index dfeafd0..e0121dd 100644
  #endif
  
 diff --git a/fw/applib/health_service.c b/fw/applib/health_service.c
-index 9a3bf24..ba7d61f 100644
+index 9a3bf24..d66f95e 100644
 --- a/fw/applib/health_service.c
 +++ b/fw/applib/health_service.c
 @@ -2,6 +2,9 @@
@@ -544,18 +544,28 @@ index 9a3bf24..ba7d61f 100644
  
  #include "event_service_client.h"
  #include "health_service_private.h"
-@@ -913,11 +916,31 @@ static HealthValue prv_aggregate_averaged(HealthMetric metric, time_t time_start
+@@ -913,11 +916,41 @@ static HealthValue prv_aggregate_averaged(HealthMetric metric, time_t time_start
                                            HealthAggregation aggregation,
                                            HealthServiceTimeScope scope);
  
 +#if defined(__ANDROID__) || defined(CONFIG_WEAR_GUEST)
-+static bool prv_measured_step_range(HealthMetric metric, time_t start, time_t end) {
-+  if (metric != HealthMetricStepCount)
++// Only complete local days and today's live total can use daily snapshots.
++// Keep UTC endpoints intact for exact interval queries.
++static bool prv_measured_step_range(HealthMetric metric, time_t start, time_t *end) {
++  if (metric != HealthMetricStepCount) {
 +    return false;
-+  // Full local days and today-to-now retain the existing daily-total path.
-+  bool full_start = start == prv_get_midnight_of_local_time(start);
-+  bool full_end = end == prv_get_midnight_of_local_time(end) || end >= sys_get_time();
-+  return !(full_start && full_end);
++  }
++  if (start >= *end || sys_time_utc_to_local(start) % PBL_SEC_PER_DAY != 0) {
++    return true;
++  }
++  const time_t now = sys_get_time();
++  if (*end >= now - 1 && start == sys_time_start_of_today()) {
++    // A second can tick after the face samples time(). Use sum_today's range
++    // so daily aggregation clips to its own clock without prorating steps.
++    *end = start + PBL_SEC_PER_DAY;
++    return false;
++  }
++  return *end < now && sys_time_utc_to_local(*end) % PBL_SEC_PER_DAY != 0;
 +}
 +#endif
 +
@@ -563,9 +573,10 @@ index 9a3bf24..ba7d61f 100644
                                                                  pbl_time32_t time_start32,
                                                                  pbl_time32_t time_end32) {
    const time_t time_start = app_time_from_time32(time_start32);
-   const time_t time_end = app_time_from_time32(time_end32);
+-  const time_t time_end = app_time_from_time32(time_end32);
++  time_t time_end = app_time_from_time32(time_end32);
 +#if defined(__ANDROID__) || defined(CONFIG_WEAR_GUEST)
-+  if (prv_measured_step_range(metric, time_start, time_end)) {
++  if (prv_measured_step_range(metric, time_start, &time_end)) {
 +    int32_t value;
 +    return sys_android_step_sum(time_start, time_end, &value)
 +               ? HealthServiceAccessibilityMaskAvailable
@@ -576,13 +587,14 @@ index 9a3bf24..ba7d61f 100644
    if (!sys_activity_is_initialized()) {
      return HealthServiceAccessibilityMaskNotAvailable;
    }
-@@ -994,6 +1017,14 @@ HealthValue health_service_sum_today(HealthMetric metric) {
+@@ -994,10 +1027,17 @@ HealthValue health_service_sum_today(HealthMetric metric) {
  // ----------------------------------------------------------------------------------------------
  HealthValue health_service_sum(HealthMetric metric, pbl_time32_t time_start,
                                 pbl_time32_t time_end) {
++  const time_t start = app_time_from_time32(time_start);
++  time_t end = app_time_from_time32(time_end);
 +#if defined(__ANDROID__) || defined(CONFIG_WEAR_GUEST)
-+  time_t start = app_time_from_time32(time_start), end = app_time_from_time32(time_end);
-+  if (prv_measured_step_range(metric, start, end)) {
++  if (prv_measured_step_range(metric, start, &end)) {
 +    int32_t value = 0;
 +    sys_android_step_sum(start, end, &value);
 +    return value;
@@ -591,6 +603,11 @@ index 9a3bf24..ba7d61f 100644
    if (!sys_activity_is_initialized()) {
      return 0;
    }
+-  return prv_aggregate_averaged(metric, app_time_from_time32(time_start),
+-                                app_time_from_time32(time_end), HealthAggregationSum,
+-                                HealthServiceTimeScopeOnce);
++  return prv_aggregate_averaged(metric, start, end, HealthAggregationSum, HealthServiceTimeScopeOnce);
+ }
 diff --git a/fw/applib/moddable/moddable.c b/fw/applib/moddable/moddable.c
 index 8fd8c0e..8797d30 100644
 --- a/fw/applib/moddable/moddable.c
@@ -3390,10 +3407,10 @@ index 0000000..58fbf8b
 +}
 diff --git a/tools/wearos/build_fixtures.py b/tools/wearos/build_fixtures.py
 new file mode 100755
-index 0000000..00dd372
+index 0000000..1337a25
 --- /dev/null
 +++ b/tools/wearos/build_fixtures.py
-@@ -0,0 +1,340 @@
+@@ -0,0 +1,355 @@
 +#!/usr/bin/env python3
 +"""Build real ARM and Alloy PBWs against this firmware's generated SDK."""
 +
@@ -3523,6 +3540,12 @@ index 0000000..00dd372
 +static bool sleep_found(HealthActivity activity, time_t start, time_t end, void *context) {
 +  (*(int*)context)++; return true;
 +}
++static void health_changed(HealthEventType event, void *context) {
++  if (event == HealthEventMovementUpdate) {
++    APP_LOG(APP_LOG_LEVEL_INFO, "WEAR_MOVEMENT steps=%ld",
++            (long)health_service_sum_today(HealthMetricStepCount));
++  }
++}
 +static void woke(WakeupId id, int32_t reason) {
 +  APP_LOG(APP_LOG_LEVEL_INFO, "WEAR_WAKEUP_OK reason=%ld", (long)reason);
 +}
@@ -3546,6 +3569,15 @@ index 0000000..00dd372
 +  APP_LOG(APP_LOG_LEVEL_INFO, "WEAR_BRIDGE battery=%d steps=%ld", b.charge_percent,
 +          (long)health_service_sum_today(HealthMetricStepCount));
 +  time_t now = time(NULL);
++  time_t midnight = time_start_of_today();
++  bool today_ok = health_service_metric_accessible(HealthMetricStepCount, midnight, now)
++                  & HealthServiceAccessibilityMaskAvailable;
++  HealthValue today_steps = health_service_sum(HealthMetricStepCount, midnight, now);
++  bool day_ok = health_service_metric_accessible(HealthMetricStepCount, midnight, midnight + 86400)
++                & HealthServiceAccessibilityMaskAvailable;
++  APP_LOG(APP_LOG_LEVEL_INFO, "WEAR_STEP_DAY sum=%ld available=%d full=%d",
++          (long)today_steps, today_ok, day_ok);
++  health_service_events_subscribe(health_changed, NULL);
 +  HealthValue bpm = health_service_aggregate_averaged(HealthMetricHeartRateBPM,now-360,now-120,HealthAggregationAvg,HealthServiceTimeScopeOnce);
 +  int sleeping = 0;
 +  health_service_activities_iterate(HealthActivitySleep,now-86400,now,HealthIterationDirectionFuture,sleep_found,&sleeping);
@@ -3820,10 +3852,10 @@ index 0000000..8dc5a5e
 +)
 diff --git a/soc/posix/android/firmware_data.c b/soc/posix/android/firmware_data.c
 new file mode 100644
-index 0000000..b48d5a1
+index 0000000..4be6a26
 --- /dev/null
 +++ b/soc/posix/android/firmware_data.c
-@@ -0,0 +1,198 @@
+@@ -0,0 +1,212 @@
 +/* SPDX-License-Identifier: Apache-2.0 */
 +#include <pbl/cron/cron.h>
 +#include <pbl/drivers/mic/qemu/mic_definitions.h>
@@ -3987,6 +4019,20 @@ index 0000000..b48d5a1
 +      .health_event = {.type = HealthEventSignificantUpdate, .data.significant_update.day_id = 0}
 +    };
 +    event_put(&event);
++    // Activity tracking runs on Wear OS, so Pebble's step algorithm never posts this event.
++    static int32_t last_steps = -1;
++    int32_t steps = -1;
++    if (android_host_health(ANDROID_STEPS, 0, &steps) && steps != last_steps) {
++      PebbleEvent movement = {
++        .type = PEBBLE_HEALTH_SERVICE_EVENT,
++        .health_event = {
++          .type = HealthEventMovementUpdate,
++          .data.movement_update = {.steps = (uint32_t)steps},
++        },
++      };
++      event_put(&movement);
++    }
++    last_steps = steps;
 +    int32_t bpm;
 +    if (android_host_health(ANDROID_HEART_RATE, 0, &bpm)) {
 +      PebbleEvent hr = {

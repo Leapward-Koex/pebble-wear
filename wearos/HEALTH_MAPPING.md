@@ -35,6 +35,14 @@ The companion has read-only access to Health Connect. The official Pebble app's
 exporter uses its own database of Pebble health logs, separately from these host
 measurements.
 
+Watch faces can request today's steps from local midnight through the current
+time or the end of the day. The Pebble SDK uses the same daily total as Pebble
+Health for both queries, even without Health Connect history. A one-second
+allowance covers the clock ticking between the face reading the time and
+PebbleOS handling the query. Other partial-day queries require exact interval
+coverage. A new or changed daily step total sends `HealthEventMovementUpdate`
+to subscribed faces. Repeated readings of the same total do not send it again.
+
 The watch's clock and health data arrive independently. Until the watch has a
 health reading, Health and Workout explain that they are waiting for data and
 point to Wear OS activity access. Wear OS batches delivery, so granting access
