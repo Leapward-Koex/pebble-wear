@@ -15,12 +15,16 @@ workflow stays separate.
 - Gradle builds both release APKs, runs the phone JVM tests and runs the
   watch motion sampling and diagnostic trial tests on the JVM. It also
   compiles the Android watch tests. Device behaviour still needs a watch.
-- The runner checks the package IDs, versions, archive integrity and the
-  eight native and firmware files. It uses a disposable signing key to test
-  signing, bundling and extracting the watch APK byte for byte.
-- The **Summary** tab reports the test counts and cache hits. The
-  `preview-unsigned-<run number>` artifact holds the two unsigned APKs and
-  `SHA256SUMS.txt` for one day. Anyone with read access can download it.
+- The build checks the package IDs, versions, archive integrity and the
+  eight native and firmware files. A separate runner downloads the unsigned
+  pair from the same run and verifies the checksums. It signs the watch,
+  embeds it in the phone app, signs the phone, verifies both certificates
+  against Preview 33 and checks the embedded watch APK byte for byte.
+- The **Summary** tab reports test counts and cache hits. After signing,
+  download `Pebble-Preview-<version>-phone.apk` directly from the summary.
+  It includes the matching watch update. Both this download and the
+  unsigned build inputs expire after one day. Anyone signed in to GitHub
+  with read access to the repository can download them.
 
 ## Caches
 
@@ -34,11 +38,29 @@ stops. Rebuild the affected files from source and verify the replacement
 package before updating the download URL, package digest and source
 fingerprint together.
 
-## Private signing
+## Configure signing once
 
-Verify the downloaded pair with `sha256sum -c SHA256SUMS.txt` in the extracted
-artifact directory. Follow [the packaging steps](WATCH_UPDATES.md#packaging)
-using a temporary copy of `tools/wearos/bundle_watch.py` with the expected
-package changed to `org.pebbleos.full.preview`. Sign the watch first, embed
-it in the phone APK, then align and sign the phone APK using the same
-Preview key. Keep that key outside GitHub Actions.
+1. Under **Settings → Environments**, open or create `preview-signing`.
+   In **Deployment branches and tags**, select **Selected branches and tags**
+   and add just the branch `battery-optimizations`. Restrict write access to
+   trusted maintainers. Anyone who can change workflows on that branch can
+   change how they use these secrets.
+2. Add two **environment secrets**. Use the existing Preview PKCS#12 file
+   encoded as Base64 for `PREVIEW_KEYSTORE_BASE64` and its password for
+   `PREVIEW_KEYSTORE_PASSWORD`. Keep the private backup. Avoid committing
+   these files or using the upstream release secret names.
+3. Re-run the latest **Pebble Preview** workflow with **Re-run all jobs**,
+   or push a change to a monitored path. No new release or tag is needed.
+
+With an authenticated GitHub CLI, the following commands perform step 2
+from the private backup directory without printing either value.
+
+```sh
+base64 < Pebble-Preview-signing.p12 | tr -d '\r\n' | gh secret set PREVIEW_KEYSTORE_BASE64 --env preview-signing --repo Leapward-Koex/pebble-wear
+gh secret set PREVIEW_KEYSTORE_PASSWORD --env preview-signing --repo Leapward-Koex/pebble-wear < Pebble-Preview-keystore-password.txt
+```
+
+Only the signing step receives the secrets. It has no Gradle build or
+dependency cache. With both secrets absent the job exercises the same
+packaging checks with a disposable key and skips publication. A partial
+configuration or an unexpected certificate fails the job.

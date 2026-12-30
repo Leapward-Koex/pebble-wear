@@ -17,10 +17,10 @@ if [[ "${inputs%% *}" != 12b1c95cc576c2e63f0e22a0e51ad0e1febf288389dff947f72ffec
   exit 1
 fi
 
-git archive HEAD wearos tools/wearos/bundle_watch.py | tar -x -C "$work"
+git archive HEAD wearos | tar -x -C "$work"
 project="$work/wearos"
 main="$project/app/src/main"
-find "$project" "$work/tools" -type f \( -name '*.java' -o -name '*.kt' -o -name '*.gradle' -o -name '*.xml' -o -name '*.py' \) \
+find "$project" -type f \( -name '*.java' -o -name '*.kt' -o -name '*.gradle' -o -name '*.xml' -o -name '*.py' \) \
   -exec sed -i -e 's/org\.pebbleos\.full/org.pebbleos.full.preview/g' \
     -e 's/Pebble Full/Pebble Preview/g' -e 's/PORT = 12344;/PORT = 12348;/' \
     -e 's/FULL_EMULATION ? 12345 : Wire.PORT/FULL_EMULATION ? 12349 : Wire.PORT/' {} +
@@ -69,20 +69,6 @@ done
 for asset in lib/{arm64-v8a,armeabi-v7a}/libpebble{frame,qemu}.so assets/guest/{flash.bin,pebbleos.elf,keymaps/en-us,sha256.json}; do
   cmp <(unzip -p "$source_apk" "$asset") <(unzip -p "$watch" "$asset")
 done
-
-# Exercise the real update path with a disposable key. Only unsigned APKs leave the runner.
-keytool -genkeypair -keystore "$work/test.p12" -storetype PKCS12 -storepass android \
-  -alias preview-test -keyalg RSA -keysize 2048 -validity 1 -dname 'CN=CI Test'
-sign_test_apk() {
-  "$tools/zipalign" -P 16 -f 4 "$1" "$work/aligned.apk"
-  "$tools/apksigner" sign --ks "$work/test.p12" --ks-pass pass:android --out "$2" "$work/aligned.apk"
-  "$tools/apksigner" verify "$2"
-}
-sign_test_apk "$watch" "$work/watch.apk"
-python3 "$work/tools/wearos/bundle_watch.py" --tools "$tools" --watch "$work/watch.apk" \
-  --phone "$phone" --output "$work/bundle.apk"
-sign_test_apk "$work/bundle.apk" "$work/phone.apk"
-unzip -p "$work/phone.apk" assets/watch/pebble-watch.apk | cmp - "$work/watch.apk"
 
 mkdir -p preview-output
 cp "$watch" preview-output/watch-unsigned.apk
