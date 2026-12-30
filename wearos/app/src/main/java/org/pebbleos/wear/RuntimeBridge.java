@@ -257,6 +257,9 @@ final class RuntimeBridge {
                             main.post(() -> {
                                 if (session != epoch) return;
                                 ready = running; parked = sleeping; pid = process;
+                                if (!running || sleeping) {
+                                    MotionDiagnostics.interrupt();
+                                }
                                 PassiveDiagnostics.engine(running, sleeping);
                                 if (running && !sleeping && warmResumeStarted >= 0) {
                                     lastWarmResumeMs = SystemClock.elapsedRealtime() - warmResumeStarted;
@@ -319,6 +322,7 @@ final class RuntimeBridge {
         if (!bound) failed("Could not bind firmware service");
     }
     private void releaseConnection() {
+        MotionDiagnostics.interrupt();
         warmResumeStarted = -1;
         foregroundType = -1;
         setCurrentApp("");
@@ -460,6 +464,10 @@ final class RuntimeBridge {
         return ready && (foregroundType == 1 || (foregroundType < 0 && nearCenter));
     }
 
+    HardwareBroker motionHardware() {
+        return uiActive && ready && !parked && !backupActive && foregroundType != 0 ? hardware : null;
+    }
+
     boolean systemMenu() {
         return builtInApp && foregroundType == 0;
     }
@@ -484,6 +492,7 @@ final class RuntimeBridge {
             if (kind == 26) { backgroundDeadline = value; refreshBackground(); return; }
             if (kind == 25) { context.getSharedPreferences("runtime",0).edit().remove("lastApp").apply(); return; }
             if (kind == 22) {
+                MotionDiagnostics.interrupt();
                 foregroundRevision++;
                 foregroundType = -1;
                 setCurrentApp("");
@@ -809,12 +818,14 @@ final class RuntimeBridge {
         }
         long delivered = deliveredFrames;
         long drawn = drawnFrames;
+        long appCpu = android.os.Process.getElapsedCpuTime();
         Bundle snapshot = service.diagnostics(ending);
         if (service != remote || !ready || snapshot == null || snapshot.isEmpty()) {
             return new Bundle();
         }
         snapshot.putLong(DiagnosticWire.DELIVERED, ending ? delivered : deliveredFrames);
         snapshot.putLong(DiagnosticWire.DRAWN, ending ? drawn : drawnFrames);
+        snapshot.putLong(DiagnosticWire.APP_CPU_MS, ending ? appCpu : android.os.Process.getElapsedCpuTime());
         snapshot.putBoolean(DiagnosticWire.CONTINUOUS, continuous);
         return snapshot;
     }

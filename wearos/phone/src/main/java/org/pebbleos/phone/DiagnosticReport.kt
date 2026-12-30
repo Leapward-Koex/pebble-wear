@@ -18,6 +18,44 @@ internal data class DiagnosticReading(
     val ambientMode: String
 )
 
+internal class DiagnosticInterval(val start: DiagnosticReading, val end: DiagnosticReading) {
+    fun delta(key: String): Long? {
+        val before = start.counters[key] ?: return null
+        val after = end.counters[key] ?: return null
+        return if (before >= 0 && after >= before) { after - before } else { null }
+    }
+
+    fun count(key: String) = requireNotNull(delta(key))
+
+    val elapsed = count(ELAPSED_MS)
+    val running = count(RUNNING_MS)
+    val parks = count(PARKS)
+    val paused = parks > 0 || !end.active || elapsed - running > 100
+
+    init {
+        require(start.session > 0 && start.session == end.session && start.build == end.build)
+        require(start.active)
+        require(elapsed in 1_000L..300_000L && running <= elapsed + 50)
+    }
+
+    private val total = delta(GUEST_TOTAL_MS)
+    private val guestRun = delta(GUEST_RUN_MS)
+    private val guestIdle = delta(GUEST_IDLE_MS)
+    private val guestWindow = delta(GUEST_SAMPLE_MS)
+    // Guest analytics periodically resets these counters, even in a single session.
+    val guestValid = total != null && total > 0 && guestRun != null && guestIdle != null &&
+        guestWindow != null && guestWindow > 0 && abs(guestWindow - running) <= 1_000 &&
+        abs(total - guestWindow) <= 300 && abs(guestRun + guestIdle - total) <= 3 &&
+        guestRun <= total && guestIdle <= total
+
+    fun guestPercent(key: String): String {
+        if (!guestValid || total == null) {
+            return "Unavailable"
+        }
+        return DiagnosticReport.percent(count(key), total)
+    }
+}
+
 internal data class DiagnosticReport(
     val cpu: String,
     val interval: String,
@@ -27,7 +65,9 @@ internal data class DiagnosticReport(
     fun asText(phoneBuild: Int): String = buildString {
         appendLine("Pebble battery diagnostics · phone build $phoneBuild")
         appendLine(interval)
-        appendLine("QEMU CPU (one core) · $cpu")
+        if (!MotionReport.isComparison(this@DiagnosticReport)) {
+            appendLine("QEMU CPU (one core) · $cpu")
+        }
         if (note.isNotEmpty()) {
             appendLine(note)
         }
@@ -41,14 +81,14 @@ internal data class DiagnosticReport(
     companion object {
         private const val UNAVAILABLE = "Unavailable"
 
-        private fun decimal(value: Double) = String.format(Locale.US, "%.1f", value)
-        private fun percent(value: Long, total: Long) = decimal(100.0 * value / total) + "%"
-        private fun seconds(millis: Long) = decimal(millis / 1000.0) + " s"
+        fun decimal(value: Double) = String.format(Locale.US, "%.1f", value)
+        fun percent(value: Long, total: Long) = decimal(100.0 * value / total) + "%"
+        fun seconds(millis: Long) = decimal(millis / 1000.0) + " s"
 
         private fun transition(before: String, after: String) =
             if (before == after) { before } else { "$before → $after" }
 
-        private fun thermal(level: Int) = when (level) {
+        fun thermal(level: Int) = when (level) {
             0 -> "Normal"
             1 -> "Light"
             2 -> "Moderate"
@@ -59,48 +99,21 @@ internal data class DiagnosticReport(
             else -> UNAVAILABLE
         }
 
-        private fun battery(reading: DiagnosticReading): String {
+        fun battery(reading: DiagnosticReading): String {
             val level = reading.battery ?: return UNAVAILABLE
             return if (reading.charging) { "$level% charging" } else { "$level%" }
         }
 
-        fun between(start: DiagnosticReading, end: DiagnosticReading): DiagnosticReport {
-            require(start.session > 0 && start.session == end.session && start.build == end.build)
-            require(start.active)
-            fun delta(key: String): Long? {
-                val before = start.counters[key] ?: return null
-                val after = end.counters[key] ?: return null
-                return if (before >= 0 && after >= before) { after - before } else { null }
-            }
-            fun count(key: String) = requireNotNull(delta(key))
-            val elapsed = count(ELAPSED_MS)
-            require(elapsed in 1_000L..300_000L)
-            val running = count(RUNNING_MS)
-            require(running <= elapsed + 50)
-            val parks = count(PARKS)
+        fun between(start: DiagnosticReading, end: DiagnosticReading) = with(DiagnosticInterval(start, end)) {
             val cpuMillis = delta(CPU_MS)
             val cpu = cpuMillis?.let { percent(it, elapsed) } ?: UNAVAILABLE
-            val total = delta(GUEST_TOTAL_MS)
-            val guestRun = delta(GUEST_RUN_MS)
-            val guestIdle = delta(GUEST_IDLE_MS)
-            val guestWindow = delta(GUEST_SAMPLE_MS)
-            // Guest analytics periodically resets these counters, even in a single session.
-            val guestValid = total != null && total > 0 && guestRun != null && guestIdle != null &&
-                guestWindow != null && guestWindow > 0 && abs(guestWindow - running) <= 1_000 &&
-                abs(total - guestWindow) <= 300 && abs(guestRun + guestIdle - total) <= 3 &&
-                guestRun <= total && guestIdle <= total
-            fun guestPercent(value: Long?) = if (guestValid && value != null) {
-                percent(value, total)
-            } else {
-                UNAVAILABLE
-            }
             fun rate(value: Long) = decimal(value * 1000.0 / elapsed)
             fun frames(key: String) = "${count(key)} · ${rate(count(key))} fps"
             fun traffic(packets: String, bytes: String) =
                 "${count(packets)} packets · ${rate(count(packets))}/s · ${count(bytes)} bytes"
             fun onOff(value: Boolean) = if (value) { "On" } else { "Off" }
             val note = buildList {
-                if (parks > 0 || !end.active || elapsed - running > 100) {
+                if (paused) {
                     add("QEMU paused during this test. CPU and rates include the paused time. Keep the watch awake for an active baseline.")
                 }
                 if (cpuMillis == null) {
@@ -110,13 +123,13 @@ internal data class DiagnosticReport(
                     add("PebbleOS idle counters were unavailable or reset. Try another test with the watch awake.")
                 }
             }.joinToString(" ")
-            return DiagnosticReport(
+            DiagnosticReport(
                 cpu, "${seconds(elapsed)} measured · ${seconds(minOf(running, elapsed))} running", note,
                 linkedMapOf(
                     "Processor" to listOf(
                         "QEMU CPU time" to (cpuMillis?.let { "$it ms" } ?: UNAVAILABLE),
-                        "PebbleOS running" to guestPercent(guestRun),
-                        "PebbleOS waiting for interrupts" to guestPercent(guestIdle),
+                        "PebbleOS running" to guestPercent(GUEST_RUN_MS),
+                        "PebbleOS waiting for interrupts" to guestPercent(GUEST_IDLE_MS),
                         "Translation cache flushes" to (delta(FLUSHES)?.toString() ?: UNAVAILABLE),
                         "Emulator pauses" to parks.toString()
                     ),

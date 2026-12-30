@@ -8,6 +8,8 @@ import android.media.*;
 import android.os.*;
 import android.view.Surface;
 import android.view.WindowManager;
+import com.google.android.gms.wearable.DataMap;
+import org.pebbleos.bridge.DiagnosticWire;
 import java.util.concurrent.Executors;
 
 /** Raw hardware is leased by Pebble app requests and released at every UI suspension. */
@@ -21,6 +23,8 @@ final class HardwareBroker implements SensorEventListener {
     private final PowerManager power;
     private boolean constrained, blocked;
     private volatile boolean visible, captureRequested, playbackRequested;
+    private final MotionSampling motion = new MotionSampling();
+    private long sensorSamples, peekRequests;
     private int accelRate, gestures;
     private boolean compass;
     private long peekUntil, lastTap, lastPeak;
@@ -58,6 +62,24 @@ final class HardwareBroker implements SensorEventListener {
         this.visible = visible;
         budgetChanged();
     }
+    void motionPhase(int phase) {
+        boolean wasForwarding = motion.forwards();
+        motion.phase(phase, SystemClock.elapsedRealtimeNanos());
+        if (!wasForwarding && motion.forwards()) {
+            lastTap = lastPeak = 0;
+            lastMagnitude = Float.NaN;
+        }
+        refreshSensors();
+        if (accelerometer != null && registeredRate == 0 && motionRate() > 0) {
+            throw new IllegalStateException("Accelerometer registration failed");
+        }
+    }
+    void motionCounters(DataMap snapshot) {
+        snapshot.putLong(DiagnosticWire.SENSOR_SAMPLES, sensorSamples);
+        snapshot.putLong(DiagnosticWire.ACCEL_PERIOD_US, accelRate);
+        snapshot.putLong(DiagnosticWire.GESTURES, gestures);
+        snapshot.putLong(DiagnosticWire.PEEK_REQUESTS, peekRequests);
+    }
     private void capabilities() {
         int flags = (accelerometer != null ? 1 : 0) | (rotation != null ? 2 : 0) | (visible ? 8 : 0);
         // Let the guest request recording so Android can ask for mic access at that moment.
@@ -69,6 +91,7 @@ final class HardwareBroker implements SensorEventListener {
         switch (kind) {
             case 2: accelRate = value; refreshSensors(); break;
             case 3:
+                peekRequests++;
                 peekUntil = SystemClock.elapsedRealtime() + 600;
                 refreshSensors(); main.postDelayed(this::refreshSensors, 610); break;
             case 4: compass = value != 0; refreshSensors(); break;
@@ -79,16 +102,18 @@ final class HardwareBroker implements SensorEventListener {
             default: break;
         }
     }
+    private int motionRate() {
+        return visible && !blocked ? motion.periodMicros(accelRate,
+                gestures != 0 || SystemClock.elapsedRealtime() < peekUntil, constrained) : 0;
+    }
     private void refreshSensors() {
-        int rate = visible && !blocked ? accelRate : 0;
-        if (visible && !blocked && (gestures != 0 || SystemClock.elapsedRealtime() < peekUntil)) rate = rate == 0 ? 40000 : Math.min(rate, 40000);
-        rate = rate == 0 ? 0 : Math.max(constrained ? 40000 : 10000, rate);
-        if (rate != registeredRate) {
-            if (accelerometer != null) {
-                sensors.unregisterListener(this, accelerometer);
-                if (rate > 0) sensors.registerListener(this, accelerometer, rate, Math.min(200000, rate * 5), main);
+        int rate = motionRate();
+        if (accelerometer != null && rate != registeredRate) {
+            sensors.unregisterListener(this, accelerometer);
+            registeredRate = 0;
+            if (rate > 0 && sensors.registerListener(this, accelerometer, rate, Math.min(200000, rate * 5), main)) {
+                registeredRate = rate;
             }
-            registeredRate = rate;
         }
         boolean wantCompass = visible && !blocked && compass && rotation != null;
         if (wantCompass != registeredCompass) {
@@ -100,9 +125,16 @@ final class HardwareBroker implements SensorEventListener {
         }
     }
     @Override public void onSensorChanged(SensorEvent event) {
-        if (!visible) return;
+        if (!visible || blocked) {
+            return;
+        }
+        boolean acceleration = event.sensor.getType() == Sensor.TYPE_ACCELEROMETER;
+        if (acceleration && (registeredRate == 0 || !motion.accepts(event.timestamp))) {
+            return;
+        }
         int rotationMode = context.getSystemService(WindowManager.class).getDefaultDisplay().getRotation();
-        if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
+        if (acceleration) {
+            sensorSamples++;
             float x = event.values[0], y = event.values[1], z = event.values[2];
             if (rotationMode == Surface.ROTATION_90) { float old = x; x = -y; y = old; }
             else if (rotationMode == Surface.ROTATION_180) { x = -x; y = -y; }
@@ -121,7 +153,9 @@ final class HardwareBroker implements SensorEventListener {
             }
             lastMagnitude = magnitude;
             long epochUs = System.currentTimeMillis() * 1000L - (SystemClock.elapsedRealtimeNanos() - event.timestamp) / 1000;
-            bridge.nativeAccel(epochUs, px, py, pz, tap);
+            if (motion.forwards()) {
+                bridge.nativeAccel(epochUs, px, py, pz, tap);
+            }
         } else {
             float[] matrix = new float[9], remapped = new float[9], angles = new float[3];
             SensorManager.getRotationMatrixFromVector(matrix, event.values);

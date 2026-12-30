@@ -101,11 +101,37 @@ The watch uses existing display, battery and emulator events, without a
 polling timer or a wake lock. Counters survive restarts at the last saved
 reading. Time between that reading and the next session is left out.
 
-### Timed tests
+### Automatic motion test
+
+With build 32 or later on both devices, open the Pebble watchface you want
+to measure. On the phone, choose **Settings → Battery diagnostics → Start
+A/B/C motion test**. Leave the phone on this page and keep the watch face
+up and still for about a minute. The watch requests that the screen stay
+awake and times three 15-second intervals, with a short pause between them.
+
+| Phase | Watch app accelerometer | Motion sent to PebbleOS |
+| --- | --- | --- |
+| A | Normal sampling and gesture detection | Yes, when requested |
+| B | Normal sampling and gesture detection | No |
+| C | Sampling paused | No |
+
+The watch automatically restores motion input and its previous screen policy
+on completion, cancellation, leaving the face or a connection timeout. If
+the phone disappears, the watch stops the test after 13 seconds without a
+status request. No motion settings are saved.
+
+**Copy report** includes all three phases. A → B shows the CPU change when
+forwarding stops. B → C shows the additional change when sampling stops.
+Check the callback and forwarded sample counts before interpreting either
+change. The Android figure covers the watch app and its firmware service.
+QEMU runs in a separate process. Each percentage uses one CPU core as 100%.
+These short measurements cannot predict hours of battery life.
+
+### Single timed tests
 
 With build 26 or later on both devices, open the Pebble face on your watch.
 On the phone, open **Settings → Battery diagnostics**. Choose 10, 30 or 60
-seconds and tap **Start test**. Leave the watch awake and the phone on the
+seconds and tap **Start timed test**. Leave the watch awake and the phone on the
 test screen. Run once with the watchface untouched, then again while scrolling
 through menus. Build 27 saves the last ten successful reports per watch on the
 phone. Use **Saved tests** to select a run and **Compare with** to view two

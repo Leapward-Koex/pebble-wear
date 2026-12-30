@@ -37,7 +37,15 @@ public final class WatchLink extends WearableListenerService {
         if (!WatchOptions.PATH.equals(path) || bytes == null || bytes.length > 16 * 1024) {
             return null;
         }
-        return Tasks.call(options, () -> applyOptions(this, DataMap.fromByteArray(bytes)).toByteArray());
+        return Tasks.call(options, () -> {
+            DataMap request = DataMap.fromByteArray(bytes);
+            String command = request.getString(WatchOptions.COMMAND, "");
+            if (BuildConfig.FULL_EMULATION && (DiagnosticWire.MOTION_START.equals(command)
+                    || DiagnosticWire.MOTION_STATUS.equals(command) || DiagnosticWire.MOTION_CANCEL.equals(command))) {
+                return MotionDiagnostics.handle(nodeId, request).toByteArray();
+            }
+            return applyOptions(this, request).toByteArray();
+        });
     }
 
     static synchronized DataMap applyOptions(android.content.Context context, DataMap request) throws IOException {
@@ -150,6 +158,7 @@ public final class WatchLink extends WearableListenerService {
         DataMap reply = new DataMap();
         if (BuildConfig.FULL_EMULATION) {
             reply.putInt(DiagnosticWire.SCHEMA, DiagnosticWire.VERSION);
+            reply.putBoolean(DiagnosticWire.MOTION_TEST, true);
             reply.putInt(BackupWire.SCHEMA, BackupWire.VERSION);
             reply.putString(WatchOptions.ACTIVE_APP, prefs.getString(WatchOptions.ACTIVE_APP, ""));
             reply.putBoolean(WatchOptions.ADAPTIVE_SLEEP, prefs.getBoolean(WatchOptions.ADAPTIVE_SLEEP, false));
@@ -184,7 +193,7 @@ public final class WatchLink extends WearableListenerService {
         reply.putBoolean(WatchOptions.CONNECTION, RuntimeService.enabled(context));
         return reply;
     }
-    private static DataMap diagnostics(android.content.Context context, boolean ending) throws IOException {
+    static DataMap diagnostics(android.content.Context context, boolean ending) throws IOException {
         DataMap reply;
         try {
             reply = DataMap.fromBundle(RuntimeBridge.INSTANCE.batteryDiagnostics(ending));

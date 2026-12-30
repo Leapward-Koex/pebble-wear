@@ -27,6 +27,7 @@ final class QemuDiagnostics {
         snapshot.putLong(DiagnosticWire.HOST_BYTES, counters.hostBytes());
         snapshot.putLong(DiagnosticWire.GUEST_BYTES, counters.guestBytes());
         snapshot.putLong(DiagnosticWire.MOTION, counters.motionSamples());
+        snapshot.putLong(DiagnosticWire.SERVICE_CPU_MS, android.os.Process.getElapsedCpuTime());
         long cpuMillis = QemuProcessStats.cpuMillis(engine.childPid());
         if (cpuMillis >= 0) {
             snapshot.putLong(DiagnosticWire.CPU_MS, cpuMillis);

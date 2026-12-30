@@ -16,11 +16,23 @@ internal class DiagnosticHistoryView(
     private val context: Context = body.context
     private val primary = requireNotNull(history.primary)
     private val secondary = history.secondary
+    private val motion = MotionReport.isComparison(primary.report)
+    private val comparable = history.records.indices.filter { index ->
+        index != history.selected && MotionReport.isComparison(history.records[index].report) == motion
+    }
 
     fun summary() {
         val hero = panel(context, HERO, 26, 19)
-        add(hero, title(context, "QEMU CPU · one core", 15, LIME), 8)
-        if (secondary == null) {
+        val heading = if (motion) { "QEMU CPU · A → B → C" } else { "QEMU CPU · one core" }
+        add(hero, title(context, heading, 15, LIME), 8)
+        if (motion) {
+            listOfNotNull(primary, secondary).forEachIndexed { index, record ->
+                val label = if (secondary == null) { record.time } else { "Run ${index + 1} · ${record.time}" }
+                add(hero, text(context, label, 14, HERO_DETAIL), 4)
+                add(hero, title(context, MotionReport.cpuSummary(record.report), 20, HERO_INK), 6)
+            }
+            add(hero, text(context, "Normal → Android only → Sampling off", 14, HERO_DETAIL), 0)
+        } else if (secondary == null) {
             add(hero, title(context, primary.report.cpu, 34, HERO_INK), 6)
             add(hero, text(context, primary.report.interval, 15, HERO_DETAIL), 4)
             add(hero, text(context, primary.time, 14, HERO_DETAIL), 0)
@@ -30,10 +42,13 @@ internal class DiagnosticHistoryView(
             columns(hero, 0, primary.report.interval, secondary.report.interval, 14, HERO_DETAIL)
         }
         add(body, hero, 12)
+        val label = if (secondary == null) { "Copy report" } else { "Copy both reports" }
+        add(body, button(context, label, FOREST, ON_PRIMARY, 0) { copyReports(false) }, 10)
         listOfNotNull(primary, secondary).forEachIndexed { index, record ->
             if (record.report.note.isNotEmpty()) {
                 val prefix = when {
                     secondary == null -> ""
+                    motion -> "Run ${index + 1} · "
                     index == 0 -> "Test A · "
                     else -> "Test B · "
                 }
@@ -44,27 +59,32 @@ internal class DiagnosticHistoryView(
             add(body, PhoneUi.row(context, "Saved tests · ${history.records.size}", primary.time) {
                 choose(false)
             }, 8)
-            add(body, PhoneUi.row(context, "Compare with", secondary?.time ?: "Select another test") {
-                choose(true)
-            }, 8)
+            if (comparable.isNotEmpty()) {
+                val prompt = if (motion) { "Select another motion test" } else { "Select another timed test" }
+                add(body, PhoneUi.row(context, "Compare with", secondary?.time ?: prompt) {
+                    choose(true)
+                }, 8)
+            }
             if (secondary != null) {
                 add(body, button(context, "End comparison", SURFACE, FOREST, LINE) {
                     diagnostics.showTest(history.selected, false)
                 }, 8)
             }
         }
-        val label = if (secondary == null) { "Copy report" } else { "Copy both reports" }
-        add(body, button(context, label, FOREST, ON_PRIMARY, 0) { copyReports(false) }, 10)
     }
 
     private fun choose(compare: Boolean) {
-        val indices = history.records.indices.filter { !compare || it != history.selected }
+        val indices = if (compare) { comparable } else { history.records.indices.toList() }
         val labels = indices.map { index ->
             val record = history.records[index]
-            "${record.time}\n${record.report.cpu} CPU · ${record.report.interval.substringBefore(" measured")}"
+            if (MotionReport.isComparison(record.report)) {
+                "${record.time} · A/B/C\n${MotionReport.cpuSummary(record.report)}"
+            } else {
+                "${record.time}\n${record.report.cpu} CPU · ${record.report.interval.substringBefore(" measured")}"
+            }
         }
         val selected = if (compare) { history.reference } else { history.selected }
-        val heading = if (compare) { "Choose test B" } else { "View saved test" }
+        val heading = if (compare) { "Choose a comparison" } else { "View saved test" }
         AlertDialog.Builder(context).setTitle(heading)
             .setSingleChoiceItems(labels.toTypedArray(), indices.indexOf(selected ?: -1)) { dialog, which ->
                 dialog.dismiss()
@@ -84,7 +104,7 @@ internal class DiagnosticHistoryView(
             add(body, title(context, heading, 17, INK), 8)
             val details = panel(context, SURFACE, 20, 16)
             val otherValues = comparison?.sections?.get(heading)?.toMap().orEmpty()
-            if (comparison != null) {
+            if (comparison != null && !motion) {
                 columns(details, 10, "Test A", "Test B", 15, FOREST)
             }
             entries.forEachIndexed { index, (label, value) ->
@@ -92,6 +112,9 @@ internal class DiagnosticHistoryView(
                 val margin = if (index == entries.lastIndex) { 0 } else { 14 }
                 if (comparison == null) {
                     add(details, title(context, value, 17, INK), margin)
+                } else if (motion) {
+                    add(details, title(context, "Run 1 · $value", 15, INK), 4)
+                    add(details, title(context, "Run 2 · ${otherValues[label] ?: "Unavailable"}", 15, FOREST), margin)
                 } else {
                     columns(details, margin, value, otherValues[label] ?: "Unavailable", 16, INK)
                 }

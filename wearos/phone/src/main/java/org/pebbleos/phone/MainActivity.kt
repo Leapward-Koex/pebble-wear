@@ -28,6 +28,7 @@ import org.pebbleos.phone.PhoneUi.*
 import org.pebbleos.bridge.Wire
 import org.pebbleos.bridge.AmbientStyle
 import org.pebbleos.bridge.BackupWire
+import org.pebbleos.bridge.DiagnosticWire
 
 class MainActivity : FragmentActivity() {
     private lateinit var body: LinearLayout
@@ -746,7 +747,7 @@ class MainActivity : FragmentActivity() {
                 navigate("Setup")
             }
         }
-        row("Battery diagnostics", "Review everyday battery use or run a timed emulator test.") { navigate("Diagnostics") }
+        row("Battery diagnostics", "Review battery use, compare motion settings or run a timed test.") { navigate("Diagnostics") }
         section("Help")
         if (watchName != null) {
             row("Pebble connection setup", "Check or repair the link to the official Pebble app.") { navigate("Setup") }
@@ -776,8 +777,22 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun showRemainingTime(state: DiagnosticState) {
-        countdown?.text = "${state.remaining} s left"
-        progressBar?.progress = state.seconds - state.remaining
+        val phase = state.motionPhase
+        if (phase == null) {
+            countdown?.text = "${state.remaining} s left"
+            progressBar?.progress = state.seconds - state.remaining
+            return
+        }
+        val phaseName = when (phase) {
+            DiagnosticWire.PHASE_NORMAL -> "A · Normal operation"
+            DiagnosticWire.PHASE_LOCAL -> "B · Android sampling only"
+            else -> "C · Sampling paused"
+        }
+        if (progressLabel?.text != phaseName) {
+            progressLabel?.text = phaseName
+        }
+        countdown?.text = "${state.remaining} s left in ${phaseName.first()}"
+        progressBar?.progress = (phase + 1) * (DiagnosticWire.PHASE_MS / 1000) - state.remaining
     }
 
     private fun batteryDiagnostics() {
@@ -790,17 +805,24 @@ class MainActivity : FragmentActivity() {
         val watchName = prefs.getString("watchName", null).orEmpty().ifBlank { "Your watch" }
         val state = diagnostics.state.value
         if (state.stage != TestStage.IDLE) {
+            val motion = state.motionPhase != null
             body.keepScreenOn = true
             when (state.stage) {
-                TestStage.STARTING -> busy("Reading initial counters on $watchName…")
+                TestStage.STARTING -> busy(if (motion) { "Starting motion test on $watchName…" } else { "Reading initial counters on $watchName…" })
                 TestStage.FINISHING -> busy("Collecting the final readings…")
                 TestStage.RECORDING -> {
                     val hero = panel(this, HERO, 26, 19)
                     add(hero, title(this, watchName, 15, LIME), 8)
-                    countdown = title(this, "", 34, HERO_INK)
+                    if (motion) {
+                        progressLabel = title(this, "", 19, HERO_INK).apply {
+                            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                        }
+                        add(hero, progressLabel, 6)
+                    }
+                    countdown = title(this, "", if (motion) { 26 } else { 34 }, HERO_INK)
                     add(hero, countdown, 12)
                     progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                        max = state.seconds
+                        max = if (motion) { 3 * DiagnosticWire.PHASE_MS / 1000 } else { state.seconds }
                         progressTintList = android.content.res.ColorStateList.valueOf(getColor(LIME))
                     }
                     add(hero, progressBar, 2)
@@ -809,26 +831,37 @@ class MainActivity : FragmentActivity() {
                 }
                 TestStage.IDLE -> Unit
             }
-            copy("Keep the watch awake and use it normally. The test won’t change the watch’s screen timeout.")
+            if (motion) {
+                copy("Keep your wrist raised and leave the face untouched. Motion input returns automatically when the test ends or you cancel.")
+            } else {
+                copy("Keep the watch awake and use it normally. The test won’t change the watch’s screen timeout.")
+            }
             action("Cancel test") { diagnostics.cancel() }
             return
         }
         if (state.error.isNotEmpty()) {
             report(state.error)
-            if (state.updateRequired) {
+            if (state.updateRequired || state.motionUpdateRequired) {
                 action("Watch update", true) { navigate("Update") }
             }
         }
-        PassiveUsageView(body, diagnostics).show(state.usage)
-        section("Timed diagnostics")
         val history = state.history.primary?.let { DiagnosticHistoryView(body, state.history, diagnostics) }
+        history?.summary()
+        val motion = panel(this, MINT, 23, 18)
+        add(motion, title(this, "Motion test · 3 × ${DiagnosticWire.PHASE_MS / 1000} s", 19, INK), 8)
+        add(motion, text(this, "Leave the same Pebble watchface open and keep your wrist raised. The test asks the watch to stay awake.", 15, INK), 10)
+        add(motion, text(this, "A · Normal operation\nB · Android samples motion without sending it to PebbleOS\nC · The app stops sampling motion", 15, INK), 10)
+        add(motion, text(this, "Pebble motion input pauses in B and C and resumes automatically.", 14, INK), 14)
+        add(motion, button(this, "Start A/B/C motion test", FOREST, ON_PRIMARY, 0) {
+            message = ""
+            scrollPosition = 0
+            diagnostics.startMotion()
+        }, 0)
+        add(body, motion, 14)
+        PassiveUsageView(body, diagnostics).show(state.usage)
+        section("Single timed test")
         if (history == null) {
-            val intro = panel(this, MINT, 23, 18)
-            add(intro, title(this, watchName, 19, INK), 8)
-            add(intro, text(this, "Open $appName on the watch. First measure the watchface without touching it. Then repeat while scrolling through menus.", 16, INK), 0)
-            add(body, intro, 14)
-        } else {
-            history.summary()
+            copy("Test a still watchface or scroll through menus to measure emulator activity.")
         }
         val durations = BatteryDiagnostics.durations
         row("Test duration", "${state.seconds} seconds") {
@@ -838,8 +871,7 @@ class MainActivity : FragmentActivity() {
                     diagnostics.duration(durations[which])
                 }.show()
         }
-        action(if (history == null) { "Start test" } else { "Run another test" },
-            history == null && !state.updateRequired) {
+        action("Start timed test") {
             message = ""
             scrollPosition = 0
             diagnostics.start()

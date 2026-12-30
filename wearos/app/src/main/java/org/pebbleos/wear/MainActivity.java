@@ -468,6 +468,7 @@ public final class MainActivity extends FragmentActivity
 
     @Override protected void onDestroy() {
         if (view != null) {
+            MotionDiagnostics.screen(view, false);
             PassiveDiagnostics.display(this, false, false, null);
         }
         if (pebbleDialog != null) pebbleDialog.dismiss();
@@ -550,6 +551,7 @@ public final class MainActivity extends FragmentActivity
             return;
         }
         screen = next;
+        MotionDiagnostics.screen(view, next == Screen.INTERACTIVE);
         RuntimeBridge bridge = RuntimeBridge.INSTANCE;
         if (next != Screen.INTERACTIVE) {
             if (pebbleDialog != null) pebbleDialog.hide();
