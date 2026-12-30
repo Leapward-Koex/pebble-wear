@@ -5,14 +5,19 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.android.gms.wearable.DataMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import org.pebbleos.bridge.AlertOptions
 import org.pebbleos.bridge.WatchOptions
+
+internal data class AlertDemo(val running: Boolean = false, val message: String = "")
 
 internal data class SettingsState(
     val options: DataMap? = null,
@@ -52,6 +57,9 @@ private class SettingChange(val command: String, val values: DataMap) {
 internal class WatchSettingsModel(private val application: Application) : AndroidViewModel(application) {
     private val current = MutableStateFlow(SettingsState())
     val state = current.asStateFlow()
+    private val demo = MutableStateFlow(AlertDemo())
+    val demoState = demo.asStateFlow()
+    private var demoJob: Job? = null
     private val pending = SettingsQueue<SettingChange>()
     private var selected: String? = null
     private var confirmed: DataMap? = null
@@ -62,6 +70,8 @@ internal class WatchSettingsModel(private val application: Application) : Androi
         if (selected != node) {
             operation?.cancel()
             operation = null
+            demoJob?.cancel()
+            demo.value = AlertDemo()
             pending.clear()
             selected = node
             confirmed = null
@@ -85,12 +95,46 @@ internal class WatchSettingsModel(private val application: Application) : Androi
     }
 
     fun edit(command: String, values: DataMap) {
+        if (!demo.value.running) demo.value = AlertDemo()
         val change = SettingChange(command, values)
         pending.submit(change.key, change)
         if (operation?.isActive == true || current.value.failed && current.value.unsent) {
             publish(failed = current.value.failed)
         } else {
             sync()
+        }
+    }
+
+    // The demo is a one-shot request. A timeout must never queue a second alert.
+    fun sendDemo(node: String) {
+        if (node != selected || demo.value.running) return
+        val settings = current.value
+        val blocked = when {
+            settings.unsent -> "Finish saving watch settings before sending a demo."
+            settings.refreshing -> "Wait for watch settings to finish syncing."
+            settings.failed || settings.options == null -> "Reconnect the watch and refresh settings first."
+            !settings.options.containsKey(AlertOptions.MODE) -> "Update Pebble Full on the watch first."
+            else -> null
+        }
+        if (blocked != null) {
+            demo.value = AlertDemo(message = blocked)
+            return
+        }
+        demo.value = AlertDemo(running = true)
+        demoJob = viewModelScope.launch {
+            val message = try {
+                val reply = withTimeout(15_000) { application.watchRequest(node, AlertOptions.DEMO) }
+                reply.getString(AlertOptions.MESSAGE)?.takeIf { it.isNotBlank() }
+                    ?: "The watch didn’t confirm the demo. Check the watch before trying again."
+            } catch (timeout: TimeoutCancellationException) {
+                "The watch didn’t respond in time. Check the watch before trying again."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                "Couldn’t reach the watch. Check the Wear OS connection."
+            }
+            currentCoroutineContext().ensureActive()
+            if (selected == node) demo.value = AlertDemo(message = message)
         }
     }
 

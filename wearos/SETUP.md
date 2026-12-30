@@ -80,6 +80,43 @@ For optional health history, choose **Health** and grant the Health Connect perm
 
 You can review watch access under **Settings → Watch behavior → Watch permissions**. The default mode returns to the watch face and parks PebbleOS during sleep. **Keep apps running with screen off** keeps the guest active for longer-running timers and demos. See [sleep and timers](SESSION_EXECUTION.md).
 
+## Notifications
+
+After updating both apps, open **Settings → Notifications** in the phone companion.
+**PebbleOS** is the default. To get one watch alert for each message, start with one app.
+
+1. Leave its phone notifications on. Enable forwarding for that app in the official Pebble app.
+2. Turn off mirroring for the same app in **Galaxy Wearable → Watch settings → Notifications → App notifications**
+   or **Google Pixel Watch → Notifications**. Menu names vary. A separate app installed on the watch
+   may also have its own notification settings.
+3. Tap **Send demo notification** with Pebble open on the watch. With the Pebble connection active,
+   try again with the display asleep and raise your wrist within a minute.
+4. Send a real message through your chosen app to confirm that only one alert appears. The demo
+   tests the watch route and skips app exceptions. It cannot verify another app’s forwarding or mirroring.
+
+For **Wear OS only**, enable native mirroring. The bridge skips recognised Pebble notification inserts.
+In **Hybrid**, PebbleOS also shows alerts while it is open and awake. Mirroring can produce a second
+alert then. A demo routed to Wear OS uses a local test channel on the watch.
+
+To keep individual apps on Wear OS, disable their forwarding in the official Pebble app and leave their
+mirroring on. If a sender includes an explicit app name, you can also select it in **Wear OS only for
+selected apps**. This picker appears for recent names or saved exceptions. The official Android app
+usually omits the name. The bridge never guesses it from message text.
+
+- **Show on wrist raise** holds up to 12 alerts in watch memory for about a minute while asleep.
+  Raising your wrist into Pebble releases them without a second buzz. Older alerts go to PebbleOS
+  quietly when the timer can run or the queue fills. Disconnecting discards pending alerts.
+- **Vibration** controls the Pebble copy. Choosing Wear OS for vibration needs native mirroring,
+  which can display a second card. While holding alerts, the arrival buzz uses Wear OS and can
+  still sound during Pebble Quiet Time. Use watch Do Not Disturb to silence it, or disable
+  **Show on wrist raise** to leave delivery and vibration timing to the firmware.
+- **Respect Do Not Disturb** skips new Pebble alerts while the watch reports Do Not Disturb.
+  **Follow phone dismissals** forwards withdrawals sent by the official app. Disabling it
+  leaves the watch’s own Dismiss action and full history clears unchanged.
+
+The companion does not request notification-listener access or cancel Android notifications.
+Wear OS controls other apps’ native alerts. Calls, alarms and other Pebble traffic keep their existing paths.
+
 ## Adaptive motion
 
 Build 33 turns on **Settings → Watch behavior → Battery & performance →

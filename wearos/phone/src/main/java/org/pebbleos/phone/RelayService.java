@@ -134,7 +134,8 @@ public final class RelayService extends Service {
             new NotificationChannel("relay","Pebble watch connection",NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);
         startForeground(1,new Notification.Builder(this,"relay").setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Pebble Full").setContentText("Your watch connection is on").setOngoing(true).setContentIntent(open).build());
+            .setContentTitle("Pebble Full").setContentText("Your watch connection is on")
+            .setLocalOnly(true).setOngoing(true).setContentIntent(open).build());
         active = this;
         Wearable.getCapabilityClient(this).addListener(capabilities, "pebble_firmware")
                 .addOnFailureListener(error -> android.util.Log.w("PebbleRelay", "Cannot monitor watch availability", error));

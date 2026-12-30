@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeout
+import org.pebbleos.bridge.AlertOptions
 import org.pebbleos.bridge.WatchOptions
 import org.pebbleos.bridge.ui.Ui
 import org.pebbleos.phone.PhoneUi.*
@@ -37,6 +38,8 @@ class MainActivity : FragmentActivity() {
     private var connection: TextView? = null
     private var message = ""
     private var page = "Overview"
+    private var notificationsParent = "Settings"
+    private val watchSettingsPage get() = page == "Watch" || page == "Notifications"
     private var findingWatch = false
     private var updatingWatch = false
     private val settingsModel by lazy { ViewModelProvider(this)[WatchSettingsModel::class.java] }
@@ -179,6 +182,7 @@ class MainActivity : FragmentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         backupScreen.saveState(outState)
         outState.putString("page", page)
+        outState.putString("notificationsParent", notificationsParent)
         outState.putInt("scrollPosition", scrollPosition)
         outState.putString("directNode", directRegistrationNode)
         if (!findingWatch && !updatingWatch) {
@@ -196,6 +200,7 @@ class MainActivity : FragmentActivity() {
         backupScreen.restoreState(state)
         page = (state?.getString("page") ?: intent.getStringExtra("page"))
             ?.takeUnless { it == "Apps" } ?: "Overview"
+        notificationsParent = state?.getString("notificationsParent") ?: "Settings"
         if (page == "Shizuku") {
             page = "Setup"
         }
@@ -212,6 +217,7 @@ class MainActivity : FragmentActivity() {
                 when (page) {
                     "Overview" -> finish()
                     "Computer" -> navigate("Setup")
+                    "Notifications" -> navigate(notificationsParent)
                     "About", "Watch", "Update", "Diagnostics", "Backups" -> navigate("Settings")
                     else -> navigate("Overview")
                 }
@@ -220,7 +226,7 @@ class MainActivity : FragmentActivity() {
         lifecycleScope.launch {
             var previous = settingsModel.state.value.options
             settingsModel.state.collect { settings ->
-                if (page == "Watch") {
+                if (watchSettingsPage) {
                     if (previous != settings.options) {
                         render()
                     } else {
@@ -231,12 +237,17 @@ class MainActivity : FragmentActivity() {
             }
         }
         lifecycleScope.launch {
+            settingsModel.demoState.collect {
+                if (page == "Notifications") render()
+            }
+        }
+        lifecycleScope.launch {
             var last = watchUpdater.backups.state.value
             watchUpdater.backups.state.collect { state ->
                 if (state.restored > last.restored) {
                     settingsModel.refresh()
                 }
-                if (page == "Watch" && last.restoring != state.restoring) {
+                if (watchSettingsPage && last.restoring != state.restoring) {
                     render()
                 }
                 if (page == "Backups") {
@@ -249,7 +260,7 @@ class MainActivity : FragmentActivity() {
                 last = state
             }
         }
-        if (page == "Watch") {
+        if (watchSettingsPage) {
             settingsModel.refresh()
         }
     }
@@ -270,6 +281,7 @@ class MainActivity : FragmentActivity() {
         val back = when (page) {
             "Computer" -> "Setup"
             "Setup" -> "Overview"
+            "Notifications" -> notificationsParent
             "Watch", "About", "Update", "Diagnostics", "Backups" -> "Settings"
             else -> null
         }
@@ -285,7 +297,7 @@ class MainActivity : FragmentActivity() {
             showTransferBanner(watchUpdater.state.value)
         }
         settingsNotice = null
-        if (page == "Watch" && prefs.contains("watch")) {
+        if (watchSettingsPage && prefs.contains("watch")) {
             settingsNotice = text(this, "", 14, FOREST).apply {
                 gravity = Gravity.CENTER
                 minimumHeight = dp(context, 48)
@@ -315,6 +327,7 @@ class MainActivity : FragmentActivity() {
             "Setup" -> "Set up your watch"
             "Computer" -> "Set up with a computer"
             "Watch" -> "Watch behavior"
+            "Notifications" -> "Notifications"
             "Update" -> "Watch update"
             "Backups" -> "Backup & restore"
             "Diagnostics" -> "Battery diagnostics"
@@ -335,6 +348,7 @@ class MainActivity : FragmentActivity() {
             "Settings" -> settings()
             "Backups" -> backupScreen.show(body)
             "Watch" -> watchSettings()
+            "Notifications" -> notifications()
             "Update" -> watchUpdate()
             "Diagnostics" -> batteryDiagnostics()
             "About" -> about()
@@ -393,6 +407,7 @@ class MainActivity : FragmentActivity() {
             stopObservingPairing()
             pairing.reset()
         }
+        if (next == "Notifications") notificationsParent = if (page == "Watch") "Watch" else "Settings"
         page = next
         message = ""
         if (next == "Diagnostics" && foreground) {
@@ -406,7 +421,7 @@ class MainActivity : FragmentActivity() {
             observeUpdate()
         }
         render()
-        if (next == "Watch") {
+        if (watchSettingsPage) {
             settingsModel.refresh()
         }
     }
@@ -738,6 +753,7 @@ class MainActivity : FragmentActivity() {
             val relay = prefs.getBoolean("relay", false)
             add(body, toggle(this, "Phone connection", if (relay) "On" else "Off", relay) { setPhoneConnection(!relay) }, 8)
         }
+        notificationsRow()
         row("Watch behavior", "Touch controls, app launcher, display appearance and background activity.") { navigate("Watch") }
         row("Watch update", "Check the installed version and send an update from this phone.") { navigate("Update") }
         row("Backup & restore", "Save Pebble data locally, export to Drive or restore a backup.") {
@@ -1046,6 +1062,49 @@ class MainActivity : FragmentActivity() {
         watchApkExport(state)
     }
 
+    private fun notificationsRow() {
+        row("Notifications", "PebbleOS alerts, wrist raise, vibration and Wear OS mirroring.") { navigate("Notifications") }
+    }
+
+    private fun notifications() {
+        val node = prefs.getString("watch", null)
+        val options = watchOptions
+        when {
+            node == null -> {
+                copy("Connect a watch to choose where notifications appear.")
+                action("Find my watch", true) { navigate("Setup") }
+            }
+            watchUpdater.backups.state.value.restoring -> copy("Notification settings will refresh after the restore.")
+            options == null -> copy("Your notification settings will appear once the watch connects.")
+            !options.containsKey(AlertOptions.MODE) -> {
+                copy("Update Pebble Full on your watch to choose how PebbleOS handles notifications.")
+                action("Watch update", true) { navigate("Update") }
+            }
+            else -> {
+                fun ready(): Boolean {
+                    if (node == prefs.getString("watch", null) && !watchUpdater.backups.state.value.restoring) return true
+                    report("Check your selected watch and refresh settings.")
+                    return false
+                }
+                NotificationScreen(body, options, ::openPebble) { key, write ->
+                    if (ready()) editSetting(key, write)
+                }.show(settingsModel.demoState.value) {
+                    if (ready()) settingsModel.sendDemo(node)
+                }
+            }
+        }
+        section("Phone setup")
+        row("Pebble app", "Manage which apps forward alerts to PebbleOS.", ::openPebble)
+        val companions = listOf(
+            "Galaxy Wearable" to "com.samsung.android.app.watchmanager",
+            "Google Pixel Watch" to "com.google.android.apps.wear.companion"
+        )
+        for ((name, app) in companions) {
+            val launch = packageManager.getLaunchIntentForPackage(app) ?: continue
+            row(name, "Open Notifications to manage app mirroring.") { launchApp(launch) }
+        }
+    }
+
     private fun watchSettings() {
         if (watchUpdater.backups.state.value.restoring) {
             copy("Restoring Pebble. Watch settings will refresh when it finishes.")
@@ -1061,6 +1120,7 @@ class MainActivity : FragmentActivity() {
             copy("Your watch settings will appear here once connected.")
             return
         }
+        notificationsRow()
         section("Input")
         if (options.containsKey(WatchOptions.TOUCH_ONLY)) {
             val touchOnly = options.getBoolean(WatchOptions.TOUCH_ONLY, WatchOptions.DEFAULT_TOUCH_ONLY)

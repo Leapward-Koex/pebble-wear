@@ -43,6 +43,9 @@ final class RuntimeBridge {
     private ByteBuffer pixels;
     private HardwareBroker hardware;
     private Vibrator vibrator;
+    private volatile long mutedNotificationUntil;
+    private Runnable pendingPulse;
+    private boolean guestVibrating;
     private PowerManager.WakeLock wake;
     private long scheduledExpiry, wakeThrough;
     private Runnable frameListener;
@@ -340,7 +343,7 @@ final class RuntimeBridge {
         ++epoch; remote = null; ready = false; parked = true; pid = 0;
         PassiveDiagnostics.engine(false, true);
         if (hardware != null) hardware.reset();
-        if (vibrator != null) vibrator.cancel();
+        cancelPulse();
         if (bound) { try { context.unbindService(connection); } catch (IllegalArgumentException ignored) {} bound = false; }
         synchronized (frameLock) { if (pixels != null) { SharedMemory.unmap(pixels); pixels = null; } }
         if (shared != null) { shared.close(); shared = null; }
@@ -538,11 +541,50 @@ final class RuntimeBridge {
                 return;
             }
             if (kind != 1 || vibrator == null) return;
-            if (value <= 0 || !desiredActive) vibrator.cancel();
-            else vibrator.vibrate(VibrationEffect.createOneShot(1000,
-                    vibrator.hasAmplitudeControl() ? Math.max(1, Math.min(255, value * 255 / 100)) :
-                    VibrationEffect.DEFAULT_AMPLITUDE));
+            if (value <= 0 || !desiredActive) {
+                cancelPulse();
+                return;
+            }
+            long now = SystemClock.elapsedRealtime();
+            clearPendingPulse();
+            if (now < mutedNotificationUntil && now >= sleepPolicy.alarmUntil()) {
+                // A zero-length Pebble pattern still sends ON followed by OFF on the next tick.
+                // Let that OFF cancel only the pending pulse, without muting longer app haptics.
+                pendingPulse = () -> {
+                    pendingPulse = null;
+                    if (desiredActive) vibrate(value);
+                };
+                main.postDelayed(pendingPulse, 16);
+            } else {
+                vibrate(value);
+            }
         });
+    }
+
+    void mutedNotification() {
+        mutedNotificationUntil = SystemClock.elapsedRealtime() + 3000;
+    }
+
+    private void vibrate(int value) {
+        guestVibrating = true;
+        vibrator.vibrate(VibrationEffect.createOneShot(1000,
+                vibrator.hasAmplitudeControl() ? Math.max(1, Math.min(255, value * 255 / 100)) :
+                VibrationEffect.DEFAULT_AMPLITUDE));
+    }
+
+    private void clearPendingPulse() {
+        if (pendingPulse != null) {
+            main.removeCallbacks(pendingPulse);
+            pendingPulse = null;
+        }
+    }
+
+    private void cancelPulse() {
+        clearPendingPulse();
+        if (guestVibrating) {
+            vibrator.cancel();
+            guestVibrating = false;
+        }
     }
 
     boolean backgroundProgressed(long previous) { return backgroundDeadline>0 && backgroundDeadline!=previous; }
@@ -709,9 +751,7 @@ final class RuntimeBridge {
             if (value) {
                 PassiveDiagnostics.resuming(uiActive, continuous, refreshToken != null);
             }
-            if (!value && vibrator != null) {
-                vibrator.cancel();
-            }
+            if (!value) cancelPulse();
             if (value && refreshToken != null) {
                 command(service -> service.activateAndRefresh(refreshToken));
             } else {

@@ -8,18 +8,25 @@ public final class BackupSettings {
     private static final String PROFILE = "profile.";
     private static final Set<String> FLAGS = new HashSet<>(Arrays.asList(WatchOptions.TOUCH_ONLY, WatchOptions.AOD_DATE,
             WatchOptions.AOD_BATTERY, WatchOptions.KEEP_RUNNING, WatchOptions.ADAPTIVE_SLEEP,
-            WatchOptions.FREQUENT_APPS, WatchOptions.ADAPTIVE_MOTION));
+            WatchOptions.FREQUENT_APPS, WatchOptions.ADAPTIVE_MOTION, AlertOptions.RAISE, AlertOptions.DND,
+            AlertOptions.DISMISS));
     private static final Set<String> STYLES = new HashSet<>(Arrays.asList(WatchOptions.DISPLAY, WatchOptions.GESTURE_UP,
             WatchOptions.GESTURE_DOWN, WatchOptions.SCALING, WatchOptions.COLOUR, WatchOptions.AOD_MODE,
-            WatchOptions.LAUNCHER_LAYOUT, AmbientStyle.KEY));
+            WatchOptions.LAUNCHER_LAYOUT, AmbientStyle.KEY, AlertOptions.MODE, AlertOptions.VIBRATION));
     private static final Set<String> INTEGERS = new HashSet<>(Arrays.asList(WatchOptions.SPACING,
             WatchOptions.GRID_COLOUR, WatchOptions.GRID_OPACITY));
+    private static final Set<String> APP_LISTS = new HashSet<>(Arrays.asList(WatchOptions.RUNNING_APPS,
+            AlertOptions.WEAR_APPS));
 
     private BackupSettings() {}
 
     public static boolean portable(String key) {
         return FLAGS.contains(key) || STYLES.contains(key) || INTEGERS.contains(key)
-                || WatchOptions.RUNNING_APPS.equals(key) || key.startsWith(PROFILE);
+                || APP_LISTS.contains(key) || key.startsWith(PROFILE);
+    }
+
+    private static int appLimit(String key) {
+        return AlertOptions.WEAR_APPS.equals(key) ? AlertOptions.MAX_APPS : WatchOptions.MAX_RUNNING_APPS;
     }
 
     public static byte[] encode(Map<String, ?> preferences) throws IOException {
@@ -31,8 +38,8 @@ public final class BackupSettings {
             for (String key : keys) {
                 output.writeUTF(key);
                 Object value = preferences.get(key);
-                if (WatchOptions.RUNNING_APPS.equals(key)) {
-                    if (!(value instanceof Set<?> names) || names.size() > WatchOptions.MAX_RUNNING_APPS) {
+                if (APP_LISTS.contains(key)) {
+                    if (!(value instanceof Set<?> names) || names.size() > appLimit(key)) {
                         throw invalid();
                     }
                     output.writeInt(names.size());
@@ -63,7 +70,8 @@ public final class BackupSettings {
         int profiles = 0;
         try (var input = new DataInputStream(new ByteArrayInputStream(encoded))) {
             int count = input.readInt();
-            if (count < 0 || count > WatchOptions.MAX_PROFILES + STYLES.size() + FLAGS.size() + INTEGERS.size() + 1) {
+            if (count < 0 || count > WatchOptions.MAX_PROFILES + STYLES.size() + FLAGS.size()
+                    + INTEGERS.size() + APP_LISTS.size()) {
                 throw invalid();
             }
             for (int index = 0; index < count; index++) {
@@ -71,15 +79,17 @@ public final class BackupSettings {
                 if (!portable(key) || result.containsKey(key)) {
                     throw invalid();
                 }
-                if (WatchOptions.RUNNING_APPS.equals(key)) {
+                if (APP_LISTS.contains(key)) {
                     int size = input.readInt();
-                    if (size < 0 || size > WatchOptions.MAX_RUNNING_APPS) {
+                    if (size < 0 || size > appLimit(key)) {
                         throw invalid();
                     }
                     Set<String> names = new LinkedHashSet<>();
                     for (int position = 0; position < size; position++) {
                         String name = input.readUTF();
-                        if (!validName(name) || !names.add(name)) {
+                        boolean valid = AlertOptions.WEAR_APPS.equals(key)
+                                ? AlertOptions.validName(name) : validName(name);
+                        if (!valid || !names.add(name)) {
                             throw invalid();
                         }
                     }
@@ -126,6 +136,8 @@ public final class BackupSettings {
             case WatchOptions.SCALING -> WatchOptions.validScaling(value);
             case WatchOptions.COLOUR -> WatchOptions.validColour(value);
             case WatchOptions.AOD_MODE -> WatchOptions.validAodMode(value);
+            case AlertOptions.MODE -> AlertOptions.validMode(value);
+            case AlertOptions.VIBRATION -> AlertOptions.validVibration(value);
             case AmbientStyle.KEY -> AmbientStyle.valid(value);
             default -> false;
         };

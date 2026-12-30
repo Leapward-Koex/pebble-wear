@@ -99,6 +99,49 @@ public class BackupWireTest {
         assertThrows(IOException.class, () -> BackupSettings.encode(Map.of(WatchOptions.FREQUENT_APPS, "true")));
     }
 
+    @Test public void alertSettingsRoundTripWithoutRecentSourcesOrDemoResults() throws Exception {
+        var apps = new HashSet<String>();
+        for (int index = 0; index < AlertOptions.MAX_APPS; index++) {
+            apps.add("App " + index);
+        }
+        var settings = new HashMap<>(SETTINGS);
+        settings.put(AlertOptions.MODE, AlertOptions.HYBRID);
+        settings.put(AlertOptions.VIBRATION, AlertOptions.OFF);
+        settings.put(AlertOptions.RAISE, false);
+        settings.put(AlertOptions.DND, true);
+        settings.put(AlertOptions.DISMISS, false);
+        settings.put(AlertOptions.WEAR_APPS, apps);
+        var local = new HashMap<>(settings);
+        local.put(AlertOptions.RECENT, Set.of("Recent source"));
+        local.put(AlertOptions.MESSAGE, "Demo result");
+        local.put(AlertOptions.DEMO, true);
+        assertEquals(settings, BackupSettings.decode(BackupSettings.encode(local)));
+        apps.add("One more");
+        assertThrows(IOException.class, () -> BackupSettings.encode(settings));
+        var empty = Map.of(AlertOptions.WEAR_APPS, Set.of());
+        assertEquals(empty, BackupSettings.decode(BackupSettings.encode(empty)));
+    }
+
+    @Test public void malformedAlertSettingsAreRejected() throws Exception {
+        for (Map<String, ?> invalid : List.of(
+                Map.of(AlertOptions.MODE, AlertOptions.OFF), Map.of(AlertOptions.VIBRATION, AlertOptions.HYBRID),
+                Map.of(AlertOptions.RAISE, "true"), Map.of(AlertOptions.DISMISS, 1), Map.of(AlertOptions.DND, 0),
+                Map.of(AlertOptions.WEAR_APPS, "Clock"), Map.of(AlertOptions.WEAR_APPS, Set.of(123)),
+                Map.of(AlertOptions.WEAR_APPS, Set.of("Clock\nExtra")),
+                Map.of(AlertOptions.WEAR_APPS, Set.of("界".repeat(14))))) {
+            assertThrows(IOException.class, () -> BackupSettings.encode(invalid));
+        }
+        var bytes = new ByteArrayOutputStream();
+        try (var data = new DataOutputStream(bytes)) {
+            data.writeInt(1);
+            data.writeUTF(AlertOptions.WEAR_APPS);
+            data.writeInt(2);
+            data.writeUTF("Clock");
+            data.writeUTF("Clock");
+        }
+        assertThrows(IOException.class, () -> BackupSettings.decode(bytes.toByteArray()));
+    }
+
     @Test public void damagedOrIncompatibleArchiveCannotBeRestored() throws Exception {
         File archive = directory.newFile();
         File staging = directory.newFile();

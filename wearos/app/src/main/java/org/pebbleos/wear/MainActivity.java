@@ -395,6 +395,7 @@ public final class MainActivity extends FragmentActivity
             postPermissionPrompt();
             dispatchPendingShortcut();
         } else {
+            WatchAlerts.display(false, screen == Screen.AMBIENT);
             if (view != null) {
                 view.releaseInput();
             }
@@ -456,6 +457,7 @@ public final class MainActivity extends FragmentActivity
         activeBeforePause = touchOnly && homeApp && canForwardInput() && power.isInteractive()
                 && !permissionInProgress && !accessOpening && !getIntent().getBooleanExtra("alarm", false);
         resumed = false;
+        WatchAlerts.display(false, false);
         displayPolicy.cancelWake();
         pendingBackShortcut = false;
         WatchPermissions.state(this).unregisterOnSharedPreferenceChangeListener(permissionChanges);
@@ -543,6 +545,7 @@ public final class MainActivity extends FragmentActivity
         int displayState = panelState();
         boolean interactive = power.isInteractive();
         Screen next = displayPolicy.resolve(resumed, displayState, interactive, alwaysOnAllowed());
+        WatchAlerts.display(next == Screen.INTERACTIVE && hasWindowFocus(), next == Screen.AMBIENT);
         if (!displayPolicy.keepPendingRetry()) {
             displayHandler.removeCallbacks(recheckDisplay);
         }

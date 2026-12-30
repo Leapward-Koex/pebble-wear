@@ -7,7 +7,10 @@ import android.util.Log;
 import com.google.android.gms.tasks.Tasks;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.wearable.*;
+import org.pebbleos.bridge.AlertOptions;
 import org.pebbleos.bridge.AmbientStyle;
+import org.pebbleos.bridge.PebbleNotifications;
+import org.pebbleos.bridge.SppStream;
 import org.pebbleos.bridge.BackupWire;
 import org.pebbleos.bridge.DiagnosticWire;
 import org.pebbleos.bridge.UsageTotals;
@@ -44,7 +47,14 @@ public final class WatchLink extends WearableListenerService {
                     || DiagnosticWire.MOTION_STATUS.equals(command) || DiagnosticWire.MOTION_CANCEL.equals(command))) {
                 return MotionDiagnostics.handle(nodeId, request).toByteArray();
             }
-            return applyOptions(this, request).toByteArray();
+            if (AlertOptions.DEMO.equals(command) && !WatchBackups.restoring()) {
+                return WatchAlerts.demo(this, nodeId).toByteArray();
+            }
+            DataMap reply = applyOptions(this, request);
+            if (reply.containsKey(AlertOptions.MODE)) {
+                reply.putStringArrayList(AlertOptions.RECENT, WatchAlerts.recentApps(nodeId));
+            }
+            return reply.toByteArray();
         });
     }
 
@@ -79,6 +89,11 @@ public final class WatchLink extends WearableListenerService {
                 if (!WatchOptions.validDisplay(mode)) throw new IllegalArgumentException("Unknown display mode");
                 prefs.edit().putString(WatchOptions.DISPLAY, mode).apply();
                 if (runtime.started()) runtime.renderPolicyChanged();
+            }
+            case AlertOptions.MODE, AlertOptions.VIBRATION, AlertOptions.RAISE, AlertOptions.DND,
+                    AlertOptions.DISMISS, AlertOptions.WEAR_APPS -> {
+                AlertPreferences.apply(prefs, request);
+                WatchAlerts.refresh();
             }
             case WatchOptions.APPEARANCE -> DisplayProfiles.apply(prefs, request);
             case WatchOptions.LAUNCHER_LAYOUT -> {
@@ -194,6 +209,7 @@ public final class WatchLink extends WearableListenerService {
         reply.putBoolean(WatchOptions.TOUCH_ONLY, prefs.getBoolean(WatchOptions.TOUCH_ONLY, WatchOptions.DEFAULT_TOUCH_ONLY));
         reply.putString(WatchOptions.DISPLAY, prefs.getString(WatchOptions.DISPLAY, RenderPolicy.DEFAULT_MODE));
         reply.putAll(DisplayProfiles.read(prefs, ""));
+        AlertPreferences.reply(prefs, reply);
         reply.putString(WatchOptions.AOD_MODE, prefs.getString(WatchOptions.AOD_MODE, WatchOptions.DEFAULT_AOD_MODE));
         reply.putBoolean(WatchOptions.AOD_DATE, prefs.getBoolean(WatchOptions.AOD_DATE, WatchOptions.DEFAULT_AOD_DATE));
         reply.putBoolean(WatchOptions.AOD_BATTERY, prefs.getBoolean(WatchOptions.AOD_BATTERY, WatchOptions.DEFAULT_AOD_BATTERY));
@@ -348,6 +364,35 @@ public final class WatchLink extends WearableListenerService {
         throw new IOException("Pebble could not start. Open it on your watch and try again.");
     }
 
+    // The guest has one serial connection. Never open a second socket alongside a phone relay.
+    static String standaloneDemo(boolean vibrate) throws IOException {
+        if (!connected.compareAndSet(false, true)) return "The Pebble link is starting. Try again shortly.";
+        try (Socket socket = new Socket(Wire.LOOPBACK_HOST, FIRMWARE_PORT)) {
+            socket.setSoTimeout(4000);
+            var runtime = RuntimeBridge.INSTANCE;
+            var output = socket.getOutputStream();
+            int token = ThreadLocalRandom.current().nextInt(65536);
+            Wire.Frame demo = PebbleNotifications.demo(token);
+            runtime.phoneTraffic(true);
+            new Wire.Frame(3, new byte[]{1}).write(output);
+            try {
+                if (!vibrate) runtime.mutedNotification();
+                (vibrate ? demo : PebbleNotifications.muted(demo)).write(output);
+                long end = android.os.SystemClock.elapsedRealtime() + 4000;
+                Wire.Frame reply = SppStream.readUntil(socket.getInputStream(), frame -> {
+                    if (android.os.SystemClock.elapsedRealtime() >= end) throw new IOException("Demo timeout");
+                    return PebbleNotifications.ackStatus(frame, token) >= 0;
+                });
+                if (reply == null) throw new IOException("Demo not confirmed");
+                return WatchAlerts.result(PebbleNotifications.ackStatus(reply, token));
+            } finally {
+                new Wire.Frame(3, new byte[]{0}).write(output);
+            }
+        } finally {
+            connected.set(false);
+        }
+    }
+
     private void connect(ChannelClient.Channel channel) {
         ChannelClient client = Wearable.getChannelClient(this);
         Runnable close = () -> client.close(channel);
@@ -362,15 +407,28 @@ public final class WatchLink extends WearableListenerService {
                 new Wire.Frame(Wire.HELLO,new byte[]{Wire.VERSION}).write(outgoing);
                 OutputStream firmware = socket.getOutputStream();
                 new Wire.Frame(3, new byte[]{1}).write(firmware);
-                Future<?> send = io.submit(() -> {
-                    try { Wire.pump(socket.getInputStream(), outgoing, frame -> runtime.phoneTraffic(false)); }
-                    catch (IOException ignored) {} finally { client.close(channel); try { socket.close(); } catch (IOException ignored) {} }
-                });
-                try { Wire.pump(incoming, firmware, frame -> runtime.phoneTraffic(true)); }
-                finally {
+                try (var alerts = new WatchAlerts(this, channel.getNodeId(), firmware, outgoing, io, close)) {
+                    Future<?> send = io.submit(() -> {
+                        try {
+                            SppStream.pump(socket.getInputStream(), frame -> {
+                                runtime.phoneTraffic(false);
+                                alerts.session.fromWatch(frame);
+                            });
+                        } catch (IOException ignored) {
+                        } finally {
+                            client.close(channel);
+                            try { socket.close(); } catch (IOException ignored) {}
+                        }
+                    });
+                    try {
+                        SppStream.pump(incoming, alerts.session::fromPhone);
+                    } finally {
+                        send.cancel(true);
+                    }
+                } finally {
                     runtime.lease(1500);
                     try { new Wire.Frame(3, new byte[]{0}).write(firmware); } catch (IOException ignored) {}
-                    send.cancel(true); sockets.remove(socket);
+                    sockets.remove(socket);
                 }
             }
         } catch (Exception error) { Log.w("PebbleLink", "Phone link closed", error); }
