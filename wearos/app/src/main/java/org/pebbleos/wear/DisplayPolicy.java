@@ -5,14 +5,19 @@ import java.util.function.LongSupplier;
 
 final class DisplayPolicy {
     enum Screen { INTERACTIVE, AMBIENT, HIDDEN }
+    private enum Wake { NONE, RECHECK, SIGNALED, CONFIRMED }
 
     private static final int[] RETRY_MS = {40, 100, 250, 500, 1000};
     private static final long AMBIENT_SETTLE_MS = 300;
+    private static final long WAKE_SETTLE_MS = 100;
+    private static final long WAKE_TIMEOUT_MS = 2000;
     private final LongSupplier elapsedMillis;
     private long ambientDeadline;
-    private boolean wakeRequested;
+    private Wake wake = Wake.NONE;
+    private long wakeStarted;
     private boolean panelWasOn;
     private boolean wasInteractive;
+    private boolean wakeProgressed;
     private int retry;
     private boolean transitioning;
 
@@ -25,18 +30,39 @@ final class DisplayPolicy {
             ambientDeadline = elapsedMillis.getAsLong() + AMBIENT_SETTLE_MS;
             retry = 0;
         }
-        wakeRequested = false;
+        cancelWake();
     }
 
     void wake() {
         ambientDeadline = 0;
-        wakeRequested = true;
-        retry = 0;
+        long now = elapsedMillis.getAsLong();
+        if (wake != Wake.CONFIRMED && (wake != Wake.SIGNALED || now - wakeStarted >= WAKE_TIMEOUT_MS)) {
+            wake = Wake.SIGNALED;
+            wakeStarted = now;
+            retry = 0;
+        }
+    }
+
+    // Resume and window focus can precede both power readings. Neither proves a wake.
+    void recheck() {
+        if (wake == Wake.NONE) {
+            wake = Wake.RECHECK;
+            retry = 0;
+        }
+    }
+
+    void cancelWake() {
+        wake = Wake.NONE;
     }
 
     Screen resolve(boolean resumed, int display, boolean interactive, boolean alwaysOn) {
+        long now = elapsedMillis.getAsLong();
+        // Handler retries can be delayed by deep sleep or a paused activity.
+        if (wake == Wake.SIGNALED && now - wakeStarted >= WAKE_TIMEOUT_MS) cancelWake();
+        wakeProgressed = false;
         if (!resumed) {
             // A screen-on broadcast can precede resume. Keep the hint without polling while paused.
+            if (wake != Wake.SIGNALED) cancelWake();
             ambientDeadline = 0;
             transitioning = false;
             retry = 0;
@@ -46,15 +72,22 @@ final class DisplayPolicy {
         boolean visible = panelOn || display == Display.STATE_UNKNOWN;
         boolean awake = visible && interactive;
         // Enter can lead the panel into doze or arrive after a quick raise with no matching exit.
-        if (!awake || (ambientDeadline != 0 && panelOn && elapsedMillis.getAsLong() >= ambientDeadline)) {
+        if (!awake || (ambientDeadline != 0 && panelOn && now >= ambientDeadline)) {
             ambientDeadline = 0;
         }
-        if (awake) {
-            wakeRequested = false;
+        // A Wear ambient exit or SCREEN_ON can be the last callback on a wrist raise.
+        // After settling, require one corroborating reading. Never promote a suspended panel.
+        boolean corroborated = panelOn || (display == Display.STATE_DOZE && interactive);
+        if (awake || (wake == Wake.CONFIRMED && (!corroborated || panelOn != panelWasOn))) {
+            cancelWake();
+        } else if (wake == Wake.SIGNALED && corroborated && now - wakeStarted >= WAKE_SETTLE_MS) {
+            wake = Wake.CONFIRMED;
         }
         // Display, power and Wear callbacks can each arrive first on wrist raise.
-        transitioning = wakeRequested || (visible != interactive) || ambientDeadline != 0;
-        if (!transitioning || (panelOn && !panelWasOn) || (interactive && !wasInteractive)) {
+        transitioning = wake != Wake.CONFIRMED &&
+                (wake != Wake.NONE || visible != interactive || ambientDeadline != 0);
+        wakeProgressed = (panelOn && !panelWasOn) || (interactive && !wasInteractive);
+        if (!transitioning || wakeProgressed) {
             retry = 0;
         }
         panelWasOn = panelOn;
@@ -62,7 +95,7 @@ final class DisplayPolicy {
         if (display == Display.STATE_OFF) {
             return Screen.HIDDEN;
         }
-        if (awake && ambientDeadline == 0) {
+        if ((awake && ambientDeadline == 0) || wake == Wake.CONFIRMED) {
             return Screen.INTERACTIVE;
         }
         return alwaysOn ? Screen.AMBIENT : Screen.HIDDEN;
@@ -75,13 +108,17 @@ final class DisplayPolicy {
         if (retry < RETRY_MS.length) {
             return RETRY_MS[retry++];
         }
-        wakeRequested = false;
+        cancelWake();
         transitioning = false;
         return 0;
     }
 
     boolean keepPendingRetry() {
         return transitioning && retry > 0;
+    }
+
+    boolean wakeProgressed() {
+        return wakeProgressed;
     }
 
     boolean transitioning() {

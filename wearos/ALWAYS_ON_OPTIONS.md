@@ -48,18 +48,24 @@ Wear OS can still switch away from a foreground app under its own timeout policy
 ## Raising your wrist
 
 The panel, Android's interactive state and Wear OS ambient callbacks can
-change in different orders. Pebble Full keeps the selected ambient view
-until the panel and power state indicate that the watch is awake. A wake
-signal received while the app is paused is checked on resume.
+change in different orders. When the panel and power state both indicate
+that the watch is awake, Pebble Full restores the face immediately.
+
+After an ambient exit or screen-on signal, the app allows 100 ms for the
+readings to agree. If one still lags, it can restore the face with the
+panel on, or with the panel in doze and Android reporting interactive.
+An off or suspended panel stays inactive. Returning to the foreground
+also prompts a check, but cannot trigger this fallback on its own.
+An unconfirmed wake signal expires after two seconds, even while paused.
 
 If an ambient entry arrives while the panel is still on and interactive,
-the clock appears immediately. Build 30 allows 300 ms for the watch to
+the clock appears immediately. The app allows 300 ms for the watch to
 start dozing. If both signals still say awake at the next check, Pebble
 Full restores the watch face even if Wear OS never sent an exit callback.
 A normal wake does not wait for this grace period.
 
 Conflicting signals trigger up to five UI thread checks over 1.89 seconds.
-New wake signals or progress toward waking restart the checks. They stop
+Progress toward waking restarts the checks. They stop
 when the transition settles or the activity pauses. The existing minute
 tick also checks for a missed wake. This adds no alarms or wake locks.
 The app redraws the latest complete frame on wake even if the watch face
@@ -94,7 +100,11 @@ ambient capture.
    Check that the face returns in each case and follows the watch's brightness
    settings under indoor and outdoor lighting.
 3. Switch to Pebble while the screen is dim. Confirm that the face appears
-   and updates. Switch to Off and check that the display goes black.
+   and updates. Raise your wrist without touching the watch and check that
+   the face returns to normal brightness. In both Minimal and Pebble, try
+   raising just after dimming and again after several minutes. Lower your
+   wrist each time and check that the selected ambient view returns.
+   Switch to Off and check that the display goes black.
 4. Set a system timeout longer than 60 seconds if supported. Leave the watch
    awake on the launcher for over a minute. The display should stay interactive
    until the system changes state. Repeat with system AOD disabled.

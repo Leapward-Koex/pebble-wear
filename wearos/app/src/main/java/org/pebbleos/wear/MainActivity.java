@@ -167,6 +167,7 @@ public final class MainActivity extends FragmentActivity
             if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
                 onWakeSignal();
             } else {
+                displayPolicy.cancelWake();
                 syncDisplay();
             }
         }
@@ -387,7 +388,7 @@ public final class MainActivity extends FragmentActivity
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (focused) {
-            syncDisplay();
+            recheckForeground();
             restartIdleTimer();
             postPermissionPrompt();
             dispatchPendingShortcut();
@@ -436,7 +437,7 @@ public final class MainActivity extends FragmentActivity
         boolean keepRunning = view != null && GuestSessionService.keepRunning(this);
         if (RuntimeService.enabled(this) || keepRunning) WatchPermissions.queue(this, WatchPermissions.NOTIFICATIONS);
         postPermissionPrompt();
-        syncDisplay();
+        recheckForeground();
         activeBeforePause = false;
         if (pendingHomeBack) {
             pendingHomeBack = false;
@@ -453,6 +454,7 @@ public final class MainActivity extends FragmentActivity
         activeBeforePause = touchOnly && homeApp && canForwardInput() && power.isInteractive()
                 && !permissionInProgress && !accessOpening && !getIntent().getBooleanExtra("alarm", false);
         resumed = false;
+        displayPolicy.cancelWake();
         pendingBackShortcut = false;
         WatchPermissions.state(this).unregisterOnSharedPreferenceChangeListener(permissionChanges);
         runtimeOptions.unregisterOnSharedPreferenceChangeListener(displayOptionsChanged);
@@ -518,13 +520,21 @@ public final class MainActivity extends FragmentActivity
 
     private void onWakeSignal() {
         displayPolicy.wake();
-        syncDisplay();
-        if (view != null && screen == Screen.INTERACTIVE) {
-            view.invalidate();
+        syncDisplay(true);
+    }
+
+    private void recheckForeground() {
+        if (resumed && screen != Screen.INTERACTIVE) {
+            displayPolicy.recheck();
         }
+        syncDisplay(true);
     }
 
     private void syncDisplay() {
+        syncDisplay(false);
+    }
+
+    private void syncDisplay(boolean redraw) {
         if (view == null) {
             return;
         }
@@ -540,7 +550,7 @@ public final class MainActivity extends FragmentActivity
                 displayHandler.postDelayed(recheckDisplay, delay);
             }
         }
-        if (!interactive || displayState == Display.STATE_OFF || (resumed && next != Screen.INTERACTIVE)) {
+        if (next != Screen.INTERACTIVE && (resumed || !interactive || displayState == Display.STATE_OFF)) {
             activeBeforePause = false;
             pendingHomeBack = false;
             if (screen == Screen.INTERACTIVE && dailyMode()) {
@@ -548,6 +558,10 @@ public final class MainActivity extends FragmentActivity
             }
         }
         if (next == screen) {
+            // A static face may not produce another frame after a draw suppressed in doze.
+            if (next == Screen.INTERACTIVE && (redraw || displayPolicy.wakeProgressed())) {
+                view.postInvalidateOnAnimation();
+            }
             return;
         }
         screen = next;
