@@ -1,0 +1,86 @@
+name: Pebble Preview
+
+on:
+  push:
+    branches: [battery-optimizations]
+    paths:
+      - '.github/workflows/preview.yml'
+      - 'wearos/**'
+      - 'tools/wearos/**'
+      - 'firmware/pebbleos.patch'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and test Preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      NATIVE_APK_SHA256: 8544de9d78645a9095ed2c6cf0c9e772205522bde7bc23683bc57792ea104467
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java and restore Gradle dependencies
+        id: java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            wearos/**/*.gradle
+            wearos/gradle.properties
+            wearos/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Check the Android SDK
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
+          fi
+
+      - name: Restore the pinned watch package
+        id: native
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/upstream-watch.apk
+          key: preview-native-${{ env.NATIVE_APK_SHA256 }}
+
+      - name: Download native inputs on a cache miss
+        if: steps.native.outputs.cache-hit != 'true'
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/sidevesh/pebble-wear/releases/download/v0.10.1/pebble-wear-watch.apk \
+            -o "$RUNNER_TEMP/upstream-watch.apk"
+
+      - name: Build release APKs and test bundling
+        run: |
+          echo "$NATIVE_APK_SHA256  $RUNNER_TEMP/upstream-watch.apk" | sha256sum --check
+          bash tools/wearos/build_preview.sh "$RUNNER_TEMP/upstream-watch.apk" "$((33 + GITHUB_RUN_NUMBER))"
+
+      - name: Save the unsigned pair for private signing
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: preview-unsigned-${{ github.run_number }}
+          path: preview-output/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+      - name: Record cache results
+        env:
+          GRADLE_HIT: ${{ steps.java.outputs.cache-hit }}
+          NATIVE_HIT: ${{ steps.native.outputs.cache-hit }}
+        run: |
+          {
+            echo "Gradle cache hit = ${GRADLE_HIT:-false}"
+            echo "Native package cache hit = ${NATIVE_HIT:-false}"
+            echo "Unsigned Preview build $((33 + GITHUB_RUN_NUMBER)) passed."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
