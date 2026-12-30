@@ -11,7 +11,10 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -21,10 +24,13 @@ import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ArrayAdapter;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.text.Collator;
@@ -39,12 +45,10 @@ import org.pebbleos.bridge.ui.Ui;
 /** Lists the Wear OS activities the user can launch on this watch. */
 public final class WearAppsActivity extends Activity {
     static final int RESULT_HOLD_BACK = RESULT_FIRST_USER;
-    private static final Object CONTROLS = new Object();
-    static final App QUICK_CONTROLS = new App(null, "Quick controls", null);
 
     record App(ComponentName component, CharSequence label, ResolveInfo activity) {
         String id() {
-            return component == null ? "controls" : component.flattenToString();
+            return component.flattenToString();
         }
     }
 
@@ -73,7 +77,8 @@ public final class WearAppsActivity extends Activity {
     };
     private List<App> catalogue = List.of();
     private ListView list;
-    private TextView hint;
+    private Header listHeader;
+    private TextView gridTip;
     private ArrayAdapter<App> adapter;
     private int generation;
     private Dialog controls;
@@ -99,9 +104,14 @@ public final class WearAppsActivity extends Activity {
         list = new ListView(this);
         list.setBackgroundColor(Color.BLACK);
         list.setDivider(null);
+        list.setItemsCanFocus(true);
         list.setClipToPadding(false);
         if (useGrid) {
             grid = new LauncherGrid(this, list);
+            gridTip = hint();
+            gridTip.setText(R.string.launcher_pin_hint);
+            gridTip.setVisibility(View.GONE);
+            list.addFooterView(gridTip, null, false);
             list.setAdapter(grid);
         } else {
             grid = null;
@@ -111,21 +121,89 @@ public final class WearAppsActivity extends Activity {
         list.requestFocus();
     }
 
-    private void createList() {
-        list.setPadding(Ui.dp(this, 24), Ui.dp(this, 16), Ui.dp(this, 24), Ui.dp(this, 30));
-        var title = Ui.title(this, getString(R.string.wear_apps), 18);
-        title.setGravity(Gravity.CENTER);
-        title.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 8));
-        list.addHeaderView(title, null, false);
-        var shortcuts = Ui.text(this, "Quick controls", 14, Ui.ACCENT);
-        shortcuts.setGravity(Gravity.CENTER);
-        shortcuts.setMinHeight(Ui.dp(this, 48));
-        shortcuts.setBackground(Ui.shape(Ui.SURFACE, 24, this));
-        list.addHeaderView(shortcuts, CONTROLS, true);
-        hint = Ui.text(this, "Loading apps…", 12, Ui.MUTED);
+    private TextView hint() {
+        var hint = Ui.text(this, "", 12, Ui.MUTED);
         hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 4));
-        list.addHeaderView(hint, null, false);
+        int inset = Ui.dp(this, 6);
+        hint.setPadding(inset, inset, inset, inset);
+        return hint;
+    }
+
+    // Keep both actions in the same place even when the watch exposes Samsung Recents.
+    final class Header extends LinearLayout {
+        private final ImageButton recent;
+        private final TextView status = hint();
+        private final boolean labelled;
+
+        Header(boolean labelled) {
+            super(WearAppsActivity.this);
+            this.labelled = labelled;
+            setOrientation(VERTICAL);
+            setGravity(Gravity.CENTER_HORIZONTAL);
+            if (labelled) {
+                var title = Ui.title(getContext(), getString(R.string.wear_apps), 16);
+                title.setGravity(Gravity.CENTER);
+                title.setAccessibilityHeading(true);
+                int margin = Ui.dp(getContext(), 15);
+                title.setPadding(margin, 0, margin, Ui.dp(getContext(), 4));
+                addView(title);
+            } else {
+                setPadding(0, Ui.dp(getContext(), 4), 0, 0);
+            }
+            var buttons = new LinearLayout(getContext());
+            buttons.setGravity(Gravity.CENTER);
+            addView(buttons);
+            int size = Ui.dp(getContext(), 48);
+            buttons.addView(shortcut(R.drawable.ic_grid_controls, getString(R.string.launcher_controls), 0xff20362f,
+                    WearAppsActivity.this::showControls), size, size);
+            recent = shortcut(R.drawable.ic_grid_recents, getString(R.string.launcher_recents), WatchPage.SURFACE,
+                    WearAppsActivity.this::openRecents);
+            recent.setOnLongClickListener(v -> {
+                showControls();
+                return true;
+            });
+            labelHold(recent, getString(R.string.launcher_controls));
+            buttons.addView(recent, size, size);
+            addView(status);
+            bind(false, getString(R.string.launcher_loading));
+        }
+
+        private ImageButton shortcut(int icon, String label, int color, Runnable action) {
+            var button = new ImageButton(getContext());
+            button.setImageResource(icon);
+            button.setContentDescription(label);
+            button.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            button.setBackground(new InsetDrawable(new RippleDrawable(ColorStateList.valueOf(0x44ffffff),
+                    Ui.shape(color, 24, getContext()), null), Ui.dp(getContext(), 5)));
+            int inset = Ui.dp(getContext(), 13);
+            button.setPadding(inset, inset, inset, inset);
+            button.setOnClickListener(v -> action.run());
+            return button;
+        }
+
+        void bind(boolean hasRecents, String message) {
+            recent.setVisibility(hasRecents ? VISIBLE : GONE);
+            if (message == null && labelled) message = getString(R.string.launcher_pin_hint);
+            status.setText(message);
+            status.setVisibility(message == null ? GONE : VISIBLE);
+        }
+    }
+
+    static void labelHold(View view, String label) {
+        view.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.removeAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_LONG_CLICK);
+                info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
+                        AccessibilityNodeInfo.ACTION_LONG_CLICK, label));
+            }
+        });
+    }
+
+    private void createList() {
+        list.setPadding(Ui.dp(this, 15), Ui.dp(this, 23), Ui.dp(this, 15), Ui.dp(this, 32));
+        listHeader = new Header(true);
+        list.addHeaderView(listHeader, null, false);
         adapter = new ArrayAdapter<>(this, 0, new ArrayList<>()) {
             @Override public View getView(int position, View convertView, ViewGroup parent) {
                 var row = convertView instanceof AppRow recycled ? recycled : new AppRow();
@@ -138,21 +216,6 @@ public final class WearAppsActivity extends Activity {
             if (row instanceof AppRow appRow) {
                 appRow.unbind();
             }
-        });
-        list.setOnItemClickListener((parent, row, position, id) -> {
-            Object item = parent.getItemAtPosition(position);
-            if (item == CONTROLS) {
-                showControls();
-            } else if (item instanceof App app) {
-                openApp(app);
-            }
-        });
-        list.setOnItemLongClickListener((parent, row, position, id) -> {
-            if (parent.getItemAtPosition(position) instanceof App app) {
-                togglePin(app);
-                return true;
-            }
-            return false;
         });
     }
 
@@ -226,7 +289,7 @@ public final class WearAppsActivity extends Activity {
     private void showApps() {
         var installed = new LinkedHashMap<String, App>();
         for (App app : catalogue) {
-            if (grid == null || (!recents && !recentsUnavailable) || !SamsungRecents.isRecents(app.component())) {
+            if ((!recents && !recentsUnavailable) || !SamsungRecents.isRecents(app.component())) {
                 installed.putIfAbsent(app.id(), app);
             }
         }
@@ -236,10 +299,11 @@ public final class WearAppsActivity extends Activity {
             featured.add(installed.get(id));
         }
         if (grid != null) {
+            gridTip.setVisibility(installed.isEmpty() ? View.GONE : View.VISIBLE);
             grid.submit(featured, new ArrayList<>(installed.values()), recents);
             return;
         }
-        hint.setText(catalogue.isEmpty() ? getString(R.string.wear_apps_empty) : "Hold to pin or unpin");
+        listHeader.bind(recents, installed.isEmpty() ? getString(R.string.wear_apps_empty) : null);
         adapter.setNotifyOnChange(false);
         adapter.clear();
         adapter.addAll(featured);
@@ -277,20 +341,10 @@ public final class WearAppsActivity extends Activity {
     }
 
     void showControls() {
-        controls = new Dialog(this, R.style.PebbleTheme);
-        var scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Color.BLACK);
-        var body = Ui.column(this);
-        body.setPadding(Ui.dp(this, 18), Ui.dp(this, 26), Ui.dp(this, 18), Ui.dp(this, 32));
-        var title = Ui.title(this, "Quick controls", 16);
-        title.setGravity(Gravity.CENTER);
-        Ui.add(body, title);
-        if (!recents && "samsung".equalsIgnoreCase(android.os.Build.MANUFACTURER)) {
-            var notice = Ui.text(this, "Samsung Recent apps is unavailable on this watch.", 12, Ui.MUTED);
-            notice.setGravity(Gravity.CENTER);
-            Ui.add(body, notice);
-        }
-        Ui.add(body, Ui.button(this, "Hold Back", true, () -> {
+        if (controls != null && controls.isShowing()) return;
+        var page = new WatchPage(this);
+        page.title(getString(R.string.launcher_controls));
+        page.row(R.drawable.watch_back, "Back shortcut", "Quiet Time by default", () -> {
             if (!RuntimeBridge.INSTANCE.canOpenMenu(false)) {
                 Toast.makeText(this, "Open a Pebble watchface first", Toast.LENGTH_SHORT).show();
                 return;
@@ -298,33 +352,32 @@ public final class WearAppsActivity extends Activity {
             setResult(RESULT_HOLD_BACK);
             controls.dismiss();
             finish();
-        }));
-        var explanation = Ui.text(this, "Runs your Pebble Back shortcut (Quiet Time by default).", 12, Ui.MUTED);
-        explanation.setGravity(Gravity.CENTER);
-        Ui.add(body, explanation);
+        });
+        page.row(R.drawable.watch_settings, "Watch access", "Permissions", () ->
+                startActivity(new Intent(this, WatchAccessActivity.class)));
+        page.row(R.drawable.watch_help, "Gesture guide", "How to use Pebble", () -> WatchGuide.show(this));
+        int update = WatchUpdates.stagedVersion(this);
+        if (update > 0) {
+            page.row(R.drawable.watch_update, "Watch update", "Build " + update + " ready", () -> {
+                controls.dismiss();
+                startActivity(new Intent(this, WatchUpdateActivity.class));
+            });
+        }
         if (preferences.hasSuggestions()) {
-            Ui.add(body, Ui.button(this, "Reset suggestions", false, () -> {
+            page.row(R.drawable.watch_apps, "Reset suggestions", "Keeps pinned apps", () -> {
                 preferences.clearSuggestions();
                 controls.dismiss();
                 showApps();
                 Toast.makeText(this, "Suggestions reset. Pins kept.", Toast.LENGTH_SHORT).show();
-            }));
+            });
         }
-        Ui.add(body, Ui.button(this, "Restart Pebble", false, () -> {
-            controls.dismiss();
-            WatchAccessActivity.confirmRestart(this);
-        }));
-        scroll.addView(body);
-        controls.setContentView(scroll);
-        controls.getWindow().getDecorView().setSystemUiVisibility(5894);
+        page.row(R.drawable.watch_restart, "Restart Pebble", "Start from home", () ->
+                WatchAccessActivity.confirmRestart(this));
+        controls = page.dialog(this);
         controls.show();
     }
 
     void openApp(App app) {
-        if (app == QUICK_CONTROLS) {
-            showControls();
-            return;
-        }
         try {
             startActivity(launcherIntent().setComponent(app.component())
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
@@ -350,22 +403,35 @@ public final class WearAppsActivity extends Activity {
 
     private final class AppRow extends LinearLayout {
         private final LauncherIcon icon;
+        private final ImageView badge;
         private final TextView label;
-        private final int size = Ui.dp(getContext(), 28);
+        private final int size = Ui.dp(getContext(), 30);
 
         private AppRow() {
             super(WearAppsActivity.this);
             setGravity(Gravity.CENTER_VERTICAL);
-            int inset = Ui.dp(getContext(), 12);
-            setPadding(inset, 0, inset, 0);
-            setMinimumHeight(Ui.dp(getContext(), 48));
+            int inset = Ui.dp(getContext(), 10);
+            int gap = Ui.dp(getContext(), 2);
+            setMinimumHeight(Ui.dp(getContext(), 52));
+            setBackground(new InsetDrawable(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),
+                    Ui.shape(WatchPage.SURFACE, 25, getContext()), null), 0, gap, 0, gap));
+            setPadding(inset, inset, inset, inset);
+            setFocusable(true);
+            var holder = new FrameLayout(getContext());
             icon = new LauncherIcon(getContext());
-            addView(icon, new LayoutParams(size, size));
-            label = Ui.text(getContext(), "", 15, Ui.TEXT);
+            holder.addView(icon, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+            badge = new ImageView(getContext());
+            badge.setImageResource(R.drawable.ic_grid_pin);
+            badge.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            int mark = Ui.dp(getContext(), 14);
+            holder.addView(badge, new FrameLayout.LayoutParams(mark, mark, Gravity.BOTTOM | Gravity.END));
+            addView(holder, new LayoutParams(size + gap, size + gap));
+            label = Ui.text(getContext(), "", 14, Ui.TEXT);
             label.setMaxLines(2);
             label.setEllipsize(TextUtils.TruncateAt.END);
+            label.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             var textLayout = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1);
-            textLayout.setMarginStart(inset);
+            textLayout.setMarginStart(Ui.dp(getContext(), 7));
             addView(label, textLayout);
         }
 
@@ -375,8 +441,17 @@ public final class WearAppsActivity extends Activity {
 
         private void bind(App app) {
             boolean favourite = pinned(app);
-            label.setText(favourite ? "★ " + app.label() : app.label());
+            badge.setVisibility(favourite ? VISIBLE : GONE);
+            label.setText(app.label());
             label.setTextColor(favourite ? Ui.ACCENT : Ui.TEXT);
+            setContentDescription(app.label());
+            setStateDescription(favourite ? "Pinned" : null);
+            setOnClickListener(v -> openApp(app));
+            setOnLongClickListener(v -> {
+                togglePin(app);
+                return true;
+            });
+            labelHold(this, favourite ? "Unpin" : "Pin");
             loadIcon(icon, app, size);
         }
     }

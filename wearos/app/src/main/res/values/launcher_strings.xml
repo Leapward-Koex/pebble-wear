@@ -1,0 +1,8 @@
+<resources>
+    <string name="launcher_pin_hint">Hold to pin or unpin</string>
+    <string name="launcher_controls">Quick controls</string>
+    <string name="launcher_recents">Recent apps</string>
+    <string name="launcher_loading">Loading apps…</string>
+    <string name="tile_open">Open Pebble</string>
+    <string name="tile_open_description">Open Pebble watch</string>
+</resources>

@@ -1,12 +1,10 @@
 package org.pebbleos.wear;
 
-import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -26,8 +24,7 @@ final class LauncherGrid extends BaseAdapter implements AbsListView.OnScrollList
     private final ListView list;
     private final List<List<App>> rows = new ArrayList<>();
     private int featuredRows;
-    private boolean recents;
-    private boolean populated;
+    private final WearAppsActivity.Header header;
 
     LauncherGrid(WearAppsActivity activity, ListView list) {
         this.activity = activity;
@@ -37,7 +34,8 @@ final class LauncherGrid extends BaseAdapter implements AbsListView.OnScrollList
         list.setDivider(null);
         list.setSelector(new ColorDrawable(Color.TRANSPARENT));
         list.setVerticalScrollBarEnabled(false);
-        list.setItemsCanFocus(true);
+        header = activity.new Header(false);
+        header.setMinimumHeight(geometry.header);
         list.setPadding(0, 0, 0, geometry.step);
         list.setOnScrollListener(this);
         list.setRecyclerListener(view -> {
@@ -51,17 +49,11 @@ final class LauncherGrid extends BaseAdapter implements AbsListView.OnScrollList
         int first = list.getFirstVisiblePosition();
         int origin = list.getChildCount() > 0 ? list.getChildAt(0).getTop() : 0;
         int previousRows = featuredRows;
-        populated = true;
-        recents = hasRecents;
+        header.bind(hasRecents, catalogue.isEmpty() ? activity.getString(R.string.wear_apps_empty) : null);
         rows.clear();
         addRows(featured);
         featuredRows = rows.size();
-        var all = new ArrayList<App>();
-        if (recents) {
-            all.add(WearAppsActivity.QUICK_CONTROLS);
-        }
-        all.addAll(catalogue);
-        addRows(all);
+        addRows(catalogue);
         notifyDataSetChanged();
         if (first > previousRows && previousRows != featuredRows) {
             list.setSelectionFromTop(first + featuredRows - previousRows, origin);
@@ -75,7 +67,7 @@ final class LauncherGrid extends BaseAdapter implements AbsListView.OnScrollList
     }
 
     @Override public int getCount() {
-        return populated ? rows.size() + 1 : 0;
+        return rows.size() + 1;
     }
 
     @Override public List<App> getItem(int position) {
@@ -96,44 +88,10 @@ final class LauncherGrid extends BaseAdapter implements AbsListView.OnScrollList
 
     @Override public View getView(int position, View recycled, ViewGroup parent) {
         if (position == 0) {
-            return shortcut();
+            return header;
         }
         var row = recycled instanceof GridRow previous ? previous : new GridRow();
         row.bind(position, getItem(position));
-        return row;
-    }
-
-    private FrameLayout shortcut() {
-        var row = new FrameLayout(activity);
-        row.setLayoutParams(new AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, geometry.header));
-        var button = new ImageView(activity);
-        button.setImageResource(recents ? R.drawable.ic_grid_recents : R.drawable.ic_grid_controls);
-        button.setContentDescription(recents ? "Recent apps" : "Quick controls");
-        button.setDuplicateParentStateEnabled(true);
-        button.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        int inset = geometry.icon / 9;
-        button.setPadding(inset, inset, inset, inset);
-        var shape = new GradientDrawable();
-        shape.setColor(recents ? 0xff303236 : 0xff20362f);
-        shape.setCornerRadius(geometry.header);
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44ffffff), shape, null));
-        row.addView(button, new FrameLayout.LayoutParams(geometry.step, geometry.header * 7 / 10, Gravity.CENTER));
-        row.setContentDescription(button.getContentDescription());
-        button.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.setFocusable(true);
-        row.setOnClickListener(view -> {
-            if (recents) {
-                activity.openRecents();
-            } else {
-                activity.showControls();
-            }
-        });
-        if (recents) {
-            row.setOnLongClickListener(view -> {
-                activity.showControls();
-                return true;
-            });
-        }
         return row;
     }
 
@@ -158,7 +116,7 @@ final class LauncherGrid extends BaseAdapter implements AbsListView.OnScrollList
             setGravity(Gravity.CENTER);
             setOrientation(HORIZONTAL);
             setWillNotDraw(false);
-            surface.setColor(0xff18191d);
+            surface.setColor(WatchPage.SURFACE);
             for (int column = 0; column < GridGeometry.COLUMNS; column++) {
                 addView(new Cell(), new LayoutParams(geometry.step, geometry.step));
             }
@@ -247,19 +205,15 @@ final class LauncherGrid extends BaseAdapter implements AbsListView.OnScrollList
 
         void bind(App app, boolean featured) {
             bound = app;
-            boolean controls = app == WearAppsActivity.QUICK_CONTROLS;
-            boolean pinned = !controls && activity.pinned(app);
+            boolean pinned = activity.pinned(app);
             badge.setVisibility(pinned ? VISIBLE : GONE);
             setContentDescription(app.label());
             setStateDescription(pinned ? "Pinned" : featured ? "Frequently used" : null);
-            setOnLongClickListener(controls ? null : view -> {
+            setOnLongClickListener(view -> {
                 activity.togglePin(app);
                 return true;
             });
-            setLongClickable(!controls);
-            int inset = controls ? geometry.icon / 5 : 0;
-            icon.setPadding(inset, inset, inset, inset);
-            ((GradientDrawable) icon.getBackground()).setColor(controls ? 0xff20362f : 0xff222329);
+            WearAppsActivity.labelHold(this, pinned ? "Unpin" : "Pin");
             activity.loadIcon(icon, app, geometry.icon);
         }
 

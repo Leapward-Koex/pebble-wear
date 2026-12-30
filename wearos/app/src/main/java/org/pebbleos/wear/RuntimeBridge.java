@@ -357,7 +357,7 @@ final class RuntimeBridge {
         prefs.edit().putLong("first",count == 1 ? now : first).putInt("failures",count).apply();
         blocked = count >= 3;
         if (blocked) GuestSessionService.pause(context);
-        status = blocked ? "Tap to restart safely." : "Recovering Pebble…";
+        status = blocked ? "Pebble stopped" : "Recovering Pebble…";
         android.util.Log.w("PebbleRecovery",reason);
         main.removeCallbacks(reconnect);
         if (!blocked && (desiredActive || uiActive || RuntimeService.enabled(context) || SystemClock.elapsedRealtime() < leaseUntil))

@@ -2,7 +2,6 @@ package org.pebbleos.wear;
 
 import android.Manifest;
 import android.os.Bundle;
-import android.app.AlertDialog;
 import android.app.Dialog;
 import android.app.role.RoleManager;
 import android.content.ActivityNotFoundException;
@@ -12,8 +11,6 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.ContentObserver;
-import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.hardware.display.DisplayManager;
 import android.os.Handler;
@@ -26,12 +23,6 @@ import android.view.MotionEvent;
 import android.view.InputDevice;
 import android.view.Display;
 import android.view.ViewConfiguration;
-import android.view.Gravity;
-import android.view.ViewGroup;
-import android.widget.CheckBox;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
 import android.content.Intent;
 import android.widget.Toast;
 import androidx.fragment.app.FragmentActivity;
@@ -41,7 +32,6 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.wear.ambient.AmbientModeSupport;
 import org.pebbleos.bridge.WatchOptions;
 import org.pebbleos.bridge.AmbientStyle;
-import org.pebbleos.bridge.ui.Ui;
 import org.pebbleos.wear.DisplayPolicy.Screen;
 import java.io.IOException;
 import java.io.FileDescriptor;
@@ -55,7 +45,7 @@ public final class MainActivity extends FragmentActivity
     private Screen screen;
     private SharedPreferences runtimeOptions;
     private boolean firmwareRequested, ticksRegistered;
-    private boolean homeApp, guideShowing, guidePresented, idleWatchfaceRequested;
+    private boolean homeApp, idleWatchfaceRequested;
     private int homeKeyDown = KeyEvent.KEYCODE_UNKNOWN;
     private boolean homeKeyHeld;
     private boolean resumed;
@@ -86,7 +76,7 @@ public final class MainActivity extends FragmentActivity
             });
     private final Runnable recheckDisplay = this::syncDisplay;
     private final Runnable returnToFace = () -> {
-        if (!dailyMode() || screen != Screen.INTERACTIVE || (permissionInProgress && pebbleDialog == null)) {
+        if (!dailyMode() || screen != Screen.INTERACTIVE || permissionInProgress) {
             return;
         }
         requestIdleWatchface();
@@ -126,9 +116,6 @@ public final class MainActivity extends FragmentActivity
             releaseKeys();
             touchOnly = enabled;
             view.touchOnly(enabled);
-            if (enabled && guideShowing && pebbleDialog != null) {
-                pebbleDialog.dismiss();
-            }
         }
     }
 
@@ -210,7 +197,6 @@ public final class MainActivity extends FragmentActivity
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        guidePresented = state != null && state.getBoolean("guidePresented");
         power = getSystemService(PowerManager.class);
         displays = getSystemService(DisplayManager.class);
         displays.registerDisplayListener(displayChanges, displayHandler);
@@ -253,11 +239,11 @@ public final class MainActivity extends FragmentActivity
         } catch (IOException error) {
             Log.e("PebbleRuntime", "Firmware resource installation failed", error);
             view = null;
-            TextView message = new TextView(this);
-            message.setText(R.string.start_failed);
-            message.setGravity(17);
-            message.setOnClickListener(v -> showAccess());
-            setContentView(message);
+            var page = new WatchPage(this);
+            page.title(R.drawable.watch_warning, "Start failed");
+            page.message("Pebble couldn’t open on this watch.");
+            page.primary("Recovery", this::showAccess);
+            setContentView(page);
             return false;
         }
     }
@@ -266,7 +252,8 @@ public final class MainActivity extends FragmentActivity
     private void showAccess() {
         if (accessOpening) return;
         accessOpening = true;
-        startActivity(new Intent(this, WatchAccessActivity.class));
+        startActivity(new Intent(this, WatchAccessActivity.class)
+                .putExtra(WatchAccessActivity.RECOVERY, view == null));
     }
 
     private void postPermissionPrompt() {
@@ -274,117 +261,63 @@ public final class MainActivity extends FragmentActivity
     }
 
     private void showPendingPermission() {
-        if (!resumed || screen != Screen.INTERACTIVE || permissionInProgress || accessOpening || !hasWindowFocus()
+        if (!resumed || screen != Screen.INTERACTIVE || permissionInProgress || accessOpening
                 || shortcutKey >= 0 || isFinishing() || getIntent().getBooleanExtra("alarm", false)) {
             return;
         }
-        if (!guideShowing && WatchUpdates.takeReview(this)) {
+        // Explicit phone requests can interrupt our own explanations, never a system prompt.
+        boolean review = WatchPermissions.state(this).getBoolean(WatchPermissions.PENDING + WatchPermissions.REVIEW, false);
+        if (pebbleDialog != null && (review || runtimeOptions.getBoolean(WatchOptions.REVIEW_UPDATE, false))) {
+            pebbleDialog.dismiss();
+            return;
+        }
+        if (!hasWindowFocus() || pebbleDialog != null) return;
+        if (WatchUpdates.takeReview(this)) {
             accessOpening = true;
             startActivity(new Intent(this, WatchUpdateActivity.class));
             return;
         }
-        if (showControlsGuide()) return;
-        if (view != null && !RuntimeBridge.INSTANCE.recoveryBlocked()) {
+        if (!review) {
+            if (view == null || RuntimeBridge.INSTANCE.recoveryBlocked()) return;
+            if (WatchGuide.needed(this)) {
+                showPrompt(WatchGuide.create(this, () -> WatchGuide.complete(this)));
+                return;
+            }
             WatchPermissions.queue(this, WatchPermissions.ACTIVITY);
         }
         String purpose = WatchPermissions.take(this);
         if (purpose == null) return;
         if (purpose.equals(WatchPermissions.REVIEW)) {
             showAccess();
-        } else if (purpose.equals(WatchPermissions.ALARMS)) {
-            showPreciseAlarmPrompt();
+        } else {
+            showPrompt(WatchPrompts.create(this, purpose, () -> requestAccess(purpose)));
+        }
+    }
+
+    private void showPrompt(Dialog dialog) {
+        dialog.setOnDismissListener(ignored -> {
+            pebbleDialog = null;
+            postPermissionPrompt();
+        });
+        pebbleDialog = dialog;
+        dialog.show();
+    }
+
+    private void requestAccess(String purpose) {
+        if (purpose.equals(WatchPermissions.ALARMS)) {
+            if (android.os.Build.VERSION.SDK_INT < 31) return;
+            try {
+                accessOpening = true;
+                startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (ActivityNotFoundException | SecurityException unavailable) {
+                accessOpening = false;
+                Toast.makeText(this, "Precise alarm settings unavailable", Toast.LENGTH_LONG).show();
+            }
         } else {
             permissionInProgress = true;
             requestPermissions(new String[]{WatchPermissions.systemPermission(purpose)}, WATCH_PERMISSION_REQUEST);
         }
-    }
-
-    private boolean showControlsGuide() {
-        if (touchOnly) {
-            return false;
-        }
-        if (guideShowing) return true;
-        if (guidePresented || view == null || RuntimeBridge.INSTANCE.recoveryBlocked()) return false;
-        var prefs = getSharedPreferences("navigation", MODE_PRIVATE);
-        String key = "shortcutGuideHidden";
-        if (prefs.getBoolean(key, false)) return false;
-        guidePresented = true;
-        guideShowing = true;
-        var content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setGravity(Gravity.CENTER);
-        content.setPadding(Ui.dp(this, 21), Ui.dp(this, 14), Ui.dp(this, 21), Ui.dp(this, 14));
-        content.setBackgroundColor(Color.BLACK);
-        var title = Ui.title(this, getString(R.string.shortcut_title), 18);
-        title.setGravity(Gravity.CENTER);
-        content.addView(title);
-        var shortcuts = Ui.text(this, getString(homeApp ? R.string.shortcuts_home : R.string.shortcuts_app), 12, Ui.MUTED);
-        shortcuts.setGravity(Gravity.CENTER);
-        shortcuts.setLineSpacing(Ui.dp(this, 1), 1f);
-        var bodyLayout = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bodyLayout.topMargin = Ui.dp(this, 8);
-        content.addView(shortcuts, bodyLayout);
-        var hide = new CheckBox(this);
-        hide.setText(R.string.shortcuts_hide);
-        hide.setTextColor(Ui.TEXT);
-        hide.setTextSize(12);
-        hide.setMinHeight(Ui.dp(this, 32));
-        var checkLayout = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        checkLayout.topMargin = Ui.dp(this, 6);
-        content.addView(hide, checkLayout);
-        var dialog = new Dialog(this, R.style.PebbleTheme);
-        var okay = Ui.button(this, getString(android.R.string.ok), true, () -> {
-            if (hide.isChecked()) prefs.edit().putBoolean(key, true).apply();
-            dialog.dismiss();
-        });
-        okay.setMinHeight(Ui.dp(this, 48));
-        okay.setMinimumHeight(Ui.dp(this, 48));
-        okay.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 10));
-        content.addView(okay, new LinearLayout.LayoutParams(Ui.dp(this, 96), ViewGroup.LayoutParams.WRAP_CONTENT));
-        var scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.addView(content);
-        dialog.setContentView(scroll);
-        var window = dialog.getWindow();
-        window.setBackgroundDrawable(new ColorDrawable(Color.BLACK));
-        window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        window.getDecorView().setSystemUiVisibility(5894);
-        dialog.setOnDismissListener(ignored -> {
-            pebbleDialog = null;
-            guideShowing = false;
-            postPermissionPrompt();
-        });
-        pebbleDialog = dialog;
-        dialog.show();
-        return true;
-    }
-
-    @Override protected void onSaveInstanceState(Bundle state) {
-        super.onSaveInstanceState(state);
-        state.putBoolean("guidePresented", guidePresented && !guideShowing);
-    }
-
-    private void showPreciseAlarmPrompt() {
-        permissionInProgress = true;
-        AlertDialog dialog = new AlertDialog.Builder(this)
-            .setTitle("Keep alarms on time")
-            .setMessage("Allow precise alarms so Pebble can ring at the time you set.")
-            .setNegativeButton("Later", null)
-            .setPositiveButton("Open settings", (ignored, button) -> {
-                try {
-                    startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                        Uri.parse("package:" + getPackageName())));
-                } catch (ActivityNotFoundException unavailable) {
-                    Toast.makeText(this, "Precise alarm settings are unavailable on this watch", Toast.LENGTH_LONG).show();
-                }
-            }).create();
-        dialog.setOnDismissListener(ignored -> {
-            pebbleDialog = null;
-            permissionInProgress = false;
-            postPermissionPrompt();
-        });
-        pebbleDialog = dialog;
-        dialog.show();
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -407,6 +340,7 @@ public final class MainActivity extends FragmentActivity
         super.onRequestPermissionsResult(request, permissions, results);
         if (request == WATCH_PERMISSION_REQUEST) {
             permissionInProgress = false;
+            WatchPermissions.recordResult(this, permissions, results);
             RuntimeBridge.INSTANCE.resourcesChanged();
             HostServices.register(this);
             if (resumed && RuntimeBridge.INSTANCE.continuous()
@@ -654,6 +588,12 @@ public final class MainActivity extends FragmentActivity
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (view == null) {
+            setIntent(intent);
+            recreate();
+            return;
+        }
+        if (intent.getBooleanExtra("alarm", false) && pebbleDialog != null) pebbleDialog.dismiss();
         boolean homeIntent = homeApp && Intent.ACTION_MAIN.equals(intent.getAction())
                 && !intent.getBooleanExtra("alarm", false)
                 && (intent.hasCategory(Intent.CATEGORY_HOME) || intent.hasCategory(Intent.CATEGORY_LAUNCHER));
@@ -673,7 +613,7 @@ public final class MainActivity extends FragmentActivity
     }
 
     private boolean canForwardInput() {
-        return screen == Screen.INTERACTIVE && !guideShowing && RuntimeBridge.INSTANCE.nativeReady();
+        return screen == Screen.INTERACTIVE && pebbleDialog == null && RuntimeBridge.INSTANCE.nativeReady();
     }
 
     private void dispatchPendingShortcut() {

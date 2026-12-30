@@ -38,6 +38,24 @@ final class WatchPermissions {
         return null;
     }
 
+    static boolean denied(Context context, String permission) {
+        return state(context).getBoolean("denied:" + permission, false);
+    }
+
+    static synchronized void recordResult(Context context, String[] permissions, int[] grants) {
+        if (permissions.length == 1 && grants.length == 1) {
+            var editor = state(context).edit().putBoolean("denied:" + permissions[0],
+                    grants[0] != PackageManager.PERMISSION_GRANTED);
+            // A request from Watch access also answers the pending first-use prompt.
+            for (String purpose : PROMPT_ORDER) {
+                if (permissions[0].equals(systemPermission(purpose))) {
+                    editor.remove(PENDING + purpose).putBoolean("asked:" + purpose, true);
+                }
+            }
+            editor.apply();
+        }
+    }
+
     private static boolean needed(Context context, String purpose) {
         if (purpose.equals(ALARMS)) {
             return Build.VERSION.SDK_INT >= 31 && !context.getSystemService(AlarmManager.class).canScheduleExactAlarms();

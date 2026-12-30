@@ -10,15 +10,11 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
-import android.view.Gravity;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.Toast;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
-import org.pebbleos.bridge.ui.Ui;
 
 /** Only a visible activity may open the system confirmation for a staged update. */
 public final class WatchUpdateActivity extends Activity {
@@ -28,21 +24,18 @@ public final class WatchUpdateActivity extends Activity {
     private static Intent confirmation;
     private static boolean installing;
     private static String failure;
+    private static int attemptedVersion;
     private static final Runnable timeout = () -> {
         installing = false;
         failure = "No response from the installer. Try again.";
         refresh();
     };
-    private LinearLayout body;
+    private WatchPage page;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        var scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Ui.BG);
-        body = Ui.column(this);
-        body.setPadding(Ui.dp(this, 18), Ui.dp(this, 32), Ui.dp(this, 18), Ui.dp(this, 34));
-        scroll.addView(body);
-        setContentView(scroll);
+        page = new WatchPage(this);
+        setContentView(page);
     }
 
     @Override protected void onResume() {
@@ -68,40 +61,43 @@ public final class WatchUpdateActivity extends Activity {
     }
 
     private void render() {
-        body.removeAllViews();
+        page.clear();
+        page.scrollTo(0, 0);
         int version = WatchUpdates.stagedVersion(this);
-        var title = Ui.title(this, "Pebble Full", 20);
-        title.setGravity(Gravity.CENTER);
-        Ui.add(body, title);
-        if (version == 0) {
-            text("No pending update. Build " + BuildConfig.VERSION_CODE + " is installed.");
-            Ui.add(body, Ui.button(this, "Done", true, this::finish));
-            return;
-        }
-        text("Build " + BuildConfig.VERSION_CODE + " → " + version);
         if (installing) {
-            text("Waiting for the watch installer…");
+            page.title(R.drawable.watch_update, "Watch installer");
+            page.message("Confirm the update when Wear OS asks.");
             return;
         }
-        if (failure != null) {
-            text(failure);
+        if (version > 0 && attemptedVersion != 0 && version != attemptedVersion) failure = null;
+        if (version == 0) {
+            // Digest verification can remove an invalid file before reporting the failure.
+            if (failure != null) {
+                page.title(R.drawable.watch_warning, "Update failed");
+                page.warning(failure);
+            } else {
+                page.title(R.drawable.watch_check, "Watch update");
+                page.message("Build " + BuildConfig.VERSION_CODE + " installed. No update waiting.");
+            }
+            page.primary("Done", this::finish);
+            return;
         }
+
+        page.title(failure == null ? R.drawable.watch_update : R.drawable.watch_warning, "Watch update");
         if (getPackageManager().canRequestPackageInstalls()) {
-            Ui.add(body, Ui.button(this, "Install update", true, () -> submit(version)));
+            page.message("Build " + BuildConfig.VERSION_CODE + " → " + version);
+            if (failure != null) page.warning(failure);
+            page.primary(failure == null ? "Install update" : "Try again", () -> submit(version));
         } else {
-            text("Allow installs from Pebble Full, then come back here.");
-            Ui.add(body, Ui.button(this, "Open settings", true, this::openSettings));
+            if (failure == null) page.message("Allow installs from Pebble Full, then return here.");
+            else page.warning(failure);
+            page.primary("Open settings", () -> openSettings(version));
         }
-        Ui.add(body, Ui.button(this, "Later", false, this::finish));
+        page.button("Later", this::finish);
     }
 
-    private void text(String message) {
-        var label = Ui.text(this, message, 14, Ui.MUTED);
-        label.setGravity(Gravity.CENTER);
-        Ui.add(body, label);
-    }
-
-    private void openSettings() {
+    private void openSettings(int version) {
+        attemptedVersion = version;
         failure = null;
         Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 Uri.parse("package:" + getPackageName()));
@@ -111,8 +107,12 @@ public final class WatchUpdateActivity extends Activity {
             try {
                 startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES));
             } catch (ActivityNotFoundException | SecurityException unsupported) {
-                failure = "This watch has no install permission screen. Use the standalone watch APK.";
-                render();
+                page.clear();
+                page.scrollTo(0, 0);
+                page.title(R.drawable.watch_warning, "Install manually");
+                page.warning("Wear OS couldn’t open install settings.");
+                page.message("On your phone, open Watch update and save the watch APK to sideload it.");
+                page.primary("Done", this::finish);
             }
         }
     }
@@ -121,6 +121,7 @@ public final class WatchUpdateActivity extends Activity {
         if (installing) {
             return;
         }
+        attemptedVersion = version;
         installing = true;
         failure = null;
         render();
@@ -168,6 +169,7 @@ public final class WatchUpdateActivity extends Activity {
         confirmation = null;
         installing = false;
         if (status == PackageInstaller.STATUS_SUCCESS) {
+            failure = null;
             WatchUpdates.cleanInstalled(context);
             if (activity != null) {
                 Toast.makeText(context, "Pebble Full updated", Toast.LENGTH_SHORT).show();
@@ -176,9 +178,11 @@ public final class WatchUpdateActivity extends Activity {
             return;
         }
         failure = switch (status) {
-            case PackageInstaller.STATUS_FAILURE_ABORTED -> "Installation cancelled. The update is still ready.";
+            case PackageInstaller.STATUS_FAILURE_ABORTED -> "Install cancelled.";
             case PackageInstaller.STATUS_FAILURE_STORAGE -> "Free some watch storage, then try again.";
             case PackageInstaller.STATUS_FAILURE_BLOCKED -> "Watch settings blocked this installation.";
+            case PackageInstaller.STATUS_FAILURE_INVALID -> "Send the update again from your phone.";
+            case PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "This build isn’t compatible with your watch.";
             default -> description == null ? "Installation failed. Try again." : description;
         };
         refresh();

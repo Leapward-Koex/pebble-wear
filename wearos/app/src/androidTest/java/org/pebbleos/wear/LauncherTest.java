@@ -1,13 +1,16 @@
 package org.pebbleos.wear;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ListView;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import static org.junit.Assert.*;
@@ -53,11 +56,22 @@ public final class LauncherTest {
                 var list = new ListView(activity);
                 var grid = new LauncherGrid(activity, list);
                 list.setAdapter(grid);
-                var controls = WearAppsActivity.QUICK_CONTROLS;
-                var entries = List.of(controls, controls, controls, controls, controls, controls);
-                grid.submit(entries, entries, shortcut != null);
+                var component = new ComponentName(context, MainActivity.class);
+                var info = context.getPackageManager().resolveActivity(new Intent().setComponent(component), 0);
+                assertNotNull(info);
+                var app = new WearAppsActivity.App(component, "Example", info);
+                var entries = List.of(app, app, app, app, app, app);
                 var header = grid.getView(0, null, list);
-                assertEquals(shortcut == null ? "Quick controls" : "Recent apps", header.getContentDescription());
+                assertTrue(visible(header, "Loading apps…"));
+                grid.submit(entries, entries, true);
+                assertTrue(visible(header, "Quick controls"));
+                assertTrue(visible(header, "Recent apps"));
+                assertFalse(visible(header, "Loading apps…"));
+                assertEquals(5, grid.getCount());
+                var labelled = activity.new Header(true);
+                labelled.bind(true, null);
+                assertTrue(visible(labelled, "Quick controls"));
+                assertTrue(visible(labelled, "Recent apps"));
                 for (int position = 1; position <= 2; position++) {
                     var row = (ViewGroup) grid.getView(position, null, list);
                     assertEquals(3, row.getChildCount());
@@ -65,10 +79,23 @@ public final class LauncherTest {
                 }
                 grid.submit(List.of(), entries, false);
                 assertEquals(3, grid.getCount());
-                assertEquals("Quick controls", grid.getView(0, null, list).getContentDescription());
+                assertTrue(visible(header, "Quick controls"));
+                assertFalse(visible(header, "Recent apps"));
+                grid.submit(List.of(), List.of(), false);
+                assertTrue(visible(header, context.getString(R.string.wear_apps_empty)));
+                assertTrue(visible(header, "Quick controls"));
             });
         } finally {
             instrumentation.runOnMainSync(activity::finish);
         }
+    }
+
+    private static boolean visible(View parent, String label) {
+        var views = new ArrayList<View>();
+        parent.findViewsWithText(views, label, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION | View.FIND_VIEWS_WITH_TEXT);
+        for (var view : views) {
+            if (view.getVisibility() == View.VISIBLE) return true;
+        }
+        return false;
     }
 }

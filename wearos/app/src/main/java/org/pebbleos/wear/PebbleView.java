@@ -6,6 +6,9 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.util.TypedValue;
 import android.os.SystemClock;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -15,6 +18,7 @@ import java.util.function.Consumer;
 import org.pebbleos.bridge.AmbientStyle;
 import org.pebbleos.bridge.WatchOptions;
 import org.pebbleos.bridge.ui.AmbientClock;
+import org.pebbleos.bridge.ui.Ui;
 
 final class PebbleView extends View {
     private Bitmap frame;
@@ -59,6 +63,8 @@ final class PebbleView extends View {
         .16f,0,0,0,0, 0,.16f,0,0,0, 0,0,.16f,0,0, 0,0,0,1,0});
     private final android.text.TextPaint statusPaint=new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
     private android.text.StaticLayout statusLayout;
+    private final Drawable startingIcon;
+    private final Drawable recoveryIcon;
     private String lastStatus;
     private int statusWidth;
     private final android.util.SparseIntArray keys = new android.util.SparseIntArray();
@@ -142,6 +148,11 @@ final class PebbleView extends View {
     PebbleView(Context context, Consumer<String> gestureAction) {
         super(context);
         clock = new AmbientClock(context);
+        startingIcon = context.getDrawable(R.drawable.watch_watch);
+        recoveryIcon = context.getDrawable(R.drawable.watch_warning).mutate();
+        recoveryIcon.setTint(WatchPage.AMBER);
+        statusPaint.setColor(Ui.TEXT);
+        statusPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         this.gestureAction = gestureAction;
         setFocusable(true);
@@ -271,20 +282,7 @@ final class PebbleView extends View {
         paint.setColor(Color.WHITE);
         paint.setTextAlign(Paint.Align.CENTER);
         if (!ambient && !RuntimeBridge.INSTANCE.nativeReady()) {
-            statusPaint.setColor(Color.WHITE);
-            statusPaint.setTextSize(Math.min(getWidth(), getHeight()) * .055f);
-            String status = RuntimeBridge.INSTANCE.status();
-            int width = Math.max(1, (int)(Math.min(getWidth(), getHeight()) * .76f));
-            if(statusLayout==null || !status.equals(lastStatus) || width!=statusWidth) {
-                statusLayout=android.text.StaticLayout.Builder.obtain(status,0,status.length(),statusPaint,width)
-                    .setAlignment(android.text.Layout.Alignment.ALIGN_CENTER).setIncludePad(false).build();
-                lastStatus=status;statusWidth=width;
-            }
-            var text=statusLayout;
-            canvas.save();
-            canvas.translate((getWidth()-width)/2f, (getHeight()-text.getHeight())/2f);
-            text.draw(canvas);
-            canvas.restore();
+            drawStatus(canvas, RuntimeBridge.INSTANCE.status(), RuntimeBridge.INSTANCE.recoveryBlocked());
             return;
         }
         lastStatus = null;
@@ -317,25 +315,72 @@ final class PebbleView extends View {
             return;
         }
         paint.setAntiAlias(true);
-        control(canvas,getWidth()*.045f,getHeight()*.52f,0);
-        control(canvas,getWidth()*.84f,getHeight()*.23f,1);
-        control(canvas,getWidth()*.955f,getHeight()*.52f,2);
-        control(canvas,getWidth()*.84f,getHeight()*.80f,3);
-        paint.setColor(org.pebbleos.bridge.ui.Ui.SURFACE);
-        canvas.drawRoundRect(getWidth() * .45f, getHeight() * .94f, getWidth() * .55f,
-                getHeight() * .95f, getHeight() * .005f, getHeight() * .005f, paint);
+        // Centre the markers in the ring outside the 82% inset face.
+        control(canvas, getWidth() * .045f, getHeight() * .50f, 0);
+        control(canvas, getWidth() * .84f, getHeight() * .20f, 1);
+        control(canvas, getWidth() * .955f, getHeight() * .50f, 2);
+        control(canvas, getWidth() * .84f, getHeight() * .80f, 3);
+        paint.setColor(Ui.MUTED);
+        canvas.drawRoundRect(getWidth() * .44f, getHeight() * .94f, getWidth() * .56f,
+                getHeight() * .953f, getHeight() * .007f, getHeight() * .007f, paint);
     }
-    private void control(Canvas canvas,float x,float y,int key) {
-        boolean pressed=keys.indexOfValue(key)>=0;
-        float radius=getWidth()*.033f,mark=radius*.34f;
+
+    private void drawStatus(Canvas canvas, String status, boolean recovery) {
+        int side = Math.min(getWidth(), getHeight());
+        int width = Math.max(1, Math.round(side * .76f));
+        if (!status.equals(lastStatus) || width != statusWidth) {
+            float size = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16, getResources().getDisplayMetrics());
+            statusPaint.setTextSize(Math.min(size, side * .095f));
+            statusLayout = android.text.StaticLayout.Builder.obtain(status, 0, status.length(), statusPaint, width)
+                    .setAlignment(android.text.Layout.Alignment.ALIGN_CENTER).setIncludePad(false).build();
+            lastStatus = status;
+            statusWidth = width;
+        }
+        int centre = getWidth() / 2;
+        int half = Ui.dp(getContext(), recovery ? 14 : 21);
+        int gap = Ui.dp(getContext(), 10);
+        int button = Ui.dp(getContext(), 48);
+        int y = (getHeight() - statusLayout.getHeight() - 2 * half - gap - (recovery ? button + gap : 0)) / 2;
+        Drawable icon = recovery ? recoveryIcon : startingIcon;
+        icon.setBounds(centre - half, y, centre + half, y + 2 * half);
+        icon.draw(canvas);
+        y += 2 * half + gap;
+        canvas.save();
+        canvas.translate(centre - width / 2f, y);
+        statusLayout.draw(canvas);
+        canvas.restore();
+        if (recovery) {
+            y += statusLayout.getHeight() + gap;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Ui.ACCENT);
+            canvas.drawRoundRect(centre - side * .31f, y, centre + side * .31f, y + button, button / 2f, button / 2f, paint);
+            paint.setColor(Ui.BG);
+            paint.setTextSize(statusPaint.getTextSize());
+            canvas.drawText("Recovery", centre, y + (button - paint.descent() - paint.ascent()) / 2f, paint);
+        }
+    }
+
+    private void control(Canvas canvas, float x, float y, int key) {
+        boolean pressed = keys.indexOfValue(key) >= 0;
+        float radius = getWidth() * .038f;
+        float mark = radius * .39f;
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(pressed ? org.pebbleos.bridge.ui.Ui.ACCENT : org.pebbleos.bridge.ui.Ui.SURFACE);
-        canvas.drawCircle(x,y,radius,paint);
-        paint.setColor(pressed ? org.pebbleos.bridge.ui.Ui.BG : org.pebbleos.bridge.ui.Ui.ACCENT);
-        paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(Math.max(1,getWidth()*.004f));paint.setStrokeCap(Paint.Cap.ROUND);
-        if(key==2)canvas.drawCircle(x,y,mark,paint);
-        else if(key==0) {canvas.drawLine(x+mark*.5f,y-mark,x-mark*.5f,y,paint);canvas.drawLine(x-mark*.5f,y,x+mark*.5f,y+mark,paint);}
-        else {float direction=key==1 ? -1 : 1;canvas.drawLine(x-mark,y-direction*mark*.5f,x,y+direction*mark*.5f,paint);canvas.drawLine(x,y+direction*mark*.5f,x+mark,y-direction*mark*.5f,paint);}
+        paint.setColor(pressed ? Ui.ACCENT : WatchPage.SURFACE);
+        canvas.drawCircle(x, y, radius, paint);
+        paint.setColor(pressed ? Ui.BG : Ui.ACCENT);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(Math.max(1, getWidth() * .006f));
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        if (key == 2) {
+            canvas.drawCircle(x, y, mark, paint);
+        } else if (key == 0) {
+            canvas.drawLine(x + mark * .5f, y - mark, x - mark * .5f, y, paint);
+            canvas.drawLine(x - mark * .5f, y, x + mark * .5f, y + mark, paint);
+        } else {
+            float direction = key == 1 ? -1 : 1;
+            canvas.drawLine(x - mark, y - direction * mark * .5f, x, y + direction * mark * .5f, paint);
+            canvas.drawLine(x, y + direction * mark * .5f, x + mark, y - direction * mark * .5f, paint);
+        }
         paint.setStyle(Paint.Style.FILL);
     }
 
@@ -531,7 +576,7 @@ final class PebbleView extends View {
     @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
         info.setContentDescription(RuntimeBridge.INSTANCE.recoveryBlocked()
-            ? "Pebble needs recovery. Tap to restart safely."
+            ? "Pebble needs recovery. Tap for recovery options."
             : touchOnly ? "Pebble touch display." : "Pebble display. Use actions for watch buttons.");
         if (touchOnly) {
             return;

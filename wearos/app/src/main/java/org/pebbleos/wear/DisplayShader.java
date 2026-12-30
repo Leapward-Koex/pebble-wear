@@ -98,6 +98,11 @@ final class DisplayShader {
         return Half.toHalf((guest * 4 + (source & 3)) / 2048f);
     }
 
+    // Write the 16-bit representation directly into the RGBA_F16 buffer.
+    private static short weightBits(int weight) {
+        return Half.toHalf(weight / 256f);
+    }
+
     private static Bitmap axisBitmap(int side, int size, String mode, int spacing, boolean translucent) {
         PixelScaler.Axis axis = new PixelScaler.Axis(side, size, mode, spacing);
         int[] samples = side == 180 ? LegacyFrame.sampleIndices() : null;
@@ -106,13 +111,13 @@ final class DisplayShader {
         for (int position = 0; position < size; position++) {
             values.putShort(coordinate(axis.first[position], samples));
             values.putShort(coordinate(axis.second[position], samples));
-            values.putShort(Half.toHalf(axis.firstWeight[position] / 256f));
-            values.putShort(Half.toHalf(axis.secondWeight[position] / 256f));
+            values.putShort(weightBits(axis.firstWeight[position]));
+            values.putShort(weightBits(axis.secondWeight[position]));
         }
         if (translucent) {
             // Only a translucent grid needs a second row for the artwork underneath.
             for (int weight : axis.baseWeight) {
-                values.putShort(Half.toHalf(weight / 256f)).putShort((short) 0).putInt(0);
+                values.putShort(weightBits(weight)).putShort((short) 0).putInt(0);
             }
         }
         values.rewind();

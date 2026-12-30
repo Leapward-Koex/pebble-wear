@@ -12,7 +12,7 @@ tap **Save watch APK** and sideload the file once.
 
 1. Install a newer bundled phone APK over the current phone app.
 2. On the **Watch** tab, tap **Update available** under **Watch status**. You can also open **Settings → Watch update**. Check the installed and bundled versions and tap **Update watch**. Keep the devices nearby. You can navigate between pages in the companion while sending the update. Tap the progress banner to return, or use **Cancel transfer** to stop. If interrupted, tap **Resume update**.
-3. Open the watch app or tap its update notification. **Show on watch** requests the prompt again.
+3. Open the watch app or tap its update notification. If you chose **Later**, open **Wear OS apps → Quick controls → Watch update** on the watch. **Show on watch** on the phone also requests the prompt again.
 4. If prompted, allow installations from Pebble Full or Pebble Preview on the watch, then return to the app. Tap **Install update** and confirm in the system installer.
 5. The **Watch** tab shows the installed build, available update, Wear OS connection and emulator status. The phone checks for installation for up to two minutes while open. Tap **Check again** on the update page if needed. If the watch firmware does not provide the permission screen or installer, sideload the matching standalone watch APK.
 

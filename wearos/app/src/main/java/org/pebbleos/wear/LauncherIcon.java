@@ -48,10 +48,6 @@ final class LauncherIcon extends ImageView {
 
     void bind(WearAppsActivity.App app, int size, ExecutorService loader, Handler main) {
         unbind();
-        if (app == WearAppsActivity.QUICK_CONTROLS) {
-            setImageResource(R.drawable.ic_grid_controls);
-            return;
-        }
         var configuration = getResources().getConfiguration();
         var info = app.activity();
         var key = new Key(app.id(), info.activityInfo.applicationInfo.sourceDir,

@@ -1,11 +1,7 @@
 <resources>
     <string name="app_name">Pebble Full</string>
-    <string name="start_failed">Pebble could not start. Tap for recovery.</string>
-    <string name="shortcut_title">Pebble shortcuts</string>
-    <string name="shortcuts_home">Tap bottom for buttons\nSwipe up for apps\nRight edge to select\nLeft edge to go back</string>
-    <string name="shortcuts_app">Tap bottom for buttons\nSwipe up for apps\nRight edge to select\nLeft edge to go back</string>
-    <string name="shortcuts_hide">Don’t show again</string>
-    <string name="wear_apps">All apps</string>
+    <string name="start_failed">Pebble couldn’t restart. Try again.</string>
+    <string name="wear_apps">Wear OS apps</string>
     <string name="wear_apps_empty">No apps to open.</string>
     <string name="wear_app_unavailable">This app couldn’t be opened.</string>
 </resources>

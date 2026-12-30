@@ -19,7 +19,20 @@ Release APKs share a dedicated signing key. Switching from a development APK sig
 
 Open **Pebble Full** or **Pebble Preview**, depending on the build you installed. On watches with a **Default Home app** picker, you can make it your Home app.
 
-With virtual buttons enabled, turn the bezel or crown to scroll, press **Back** to go back, and tap the circle on the right to select. Swipe up from the bottom centre for **All apps** in either launch mode. In the guide, check **Don’t show again** and tap **OK** to hide it on future launches.
+The first time you open Pebble, **Face controls** shows the gestures for
+your current control mode. Tap **Got it** to dismiss the guide or **More**
+to see the full list. You can reopen it in **Quick controls → Gesture guide**.
+If you previously hid the guide, it stays hidden.
+
+Choose **Continue** on **Daily steps** to give Pebble access to physical
+activity, or **Not now** to skip it. To review this later, open
+**Quick controls → Watch access**. Tap **Steps** to manage activity access.
+For heart rate, grant sensor access first. Then allow background readings if
+the watch asks for a second permission.
+
+With virtual buttons enabled, tap the bottom edge to show or hide them.
+The left arrow goes back. The three right buttons are Up, Select and Down.
+You can also turn the bezel or crown to scroll and press **Back** to go back.
 
 **Briefly hold the centre of the watch face** to open the Pebble menu in either control mode. Build 31 normally recognises the hold 300 ms after you first touch the screen. It uses a shorter system delay if set and keeps extended touch-and-hold delays above 500 ms. The watch gives one system haptic when the menu shortcut fires if touch vibration is enabled. You can lift your finger without selecting an item.
 
@@ -27,15 +40,15 @@ Dragging or adding another finger cancels the hold. The watch checks the foregro
 
 When Wear OS forwards the physical Back key, Pebble receives the press and release separately. Hold Back on the face to run the Pebble Quick Launch shortcut. This defaults to **Toggle Quiet Time** and can be reassigned. A system Back action without key timing can only produce a single tap. If your watch reserves a long press, use the two-finger shortcut in Touch only or hold the on-screen left arrow with virtual buttons enabled.
 
-### All apps
+### Wear OS apps
 
-Build 29 opens a three-column grid by default. From the watchface, swipe up
-with two fingers in Touch only mode or swipe up from the bottom centre with
-virtual buttons. A crown or bezel can also scroll the grid.
+Swipe up from the bottom centre with virtual buttons, or swipe up with two
+fingers in **Touch only** if you use the default gestures. The launcher opens
+a three-column grid by default. Scroll with a finger, crown or bezel.
 
-- Tap the overlapping circles at the top to open Samsung’s **Recent apps**.
-  When the watch does not expose that shortcut, the sliders for **Quick
-  controls** take its place.
+- Tap the sliders at the top of the grid or list for **Quick controls**.
+  On supported Samsung watches, tap the circles next to the sliders for
+  **Recent apps**. Holding the circles also opens **Quick controls**.
 - Hold an app icon to pin or unpin it. A small mint pin marks favourites. The
   grid keeps your existing Pebble pins and adds new ones in the order you pin
   them. The complete alphabetical grid stays below the featured area.
@@ -49,11 +62,14 @@ virtual buttons. A crown or bezel can also scroll the grid.
   off **Show frequently used apps** to keep only pins above the full grid. Both choices pause learning.
   Backups include these settings. Pins and launch scores stay on the watch.
 
-With Samsung Recents available, hold the circles or tap the sliders at the start
-of the full grid to open **Quick controls**. You can reset suggestions without
-losing your pins, run the Pebble Back shortcut from a watchface or restart
-Pebble. Restarting asks for confirmation and skips reopening the last app and
-its background worker.
+In **Quick controls**, choose **Back shortcut** to run your Pebble shortcut
+from a watch face. You can also review watch permissions, open a pending
+update, replay the gesture guide or reset suggestions while keeping your pins.
+**Restart Pebble** asks for confirmation before starting without the last
+app and its background worker.
+
+If Pebble stops repeatedly, tap **Recovery → Safe restart** on the watch.
+The restart keeps your installed faces, apps and settings.
 
 ### Touch only
 
@@ -62,7 +78,7 @@ With Pebble Full build 22 or newer on both devices, open **Watch → Controls & 
 | Input | Touch only enabled |
 | --- | --- |
 | One finger, including the edges and bottom | PebbleOS receives the tap, drag or swipe. |
-| Two fingers swiping up | Opens **All apps** by default. |
+| Two fingers swiping up | Opens **Wear OS apps** by default. |
 | Two fingers swiping down on a watchface | Holds Pebble Back by default, usually toggling Quiet Time. |
 | Short press of Back | Goes back in Pebble. |
 | Short press of Home | Goes back if the watch forwards the button or relaunches Pebble Full as Home while it is already active. |
