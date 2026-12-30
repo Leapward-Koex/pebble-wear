@@ -1,9 +1,11 @@
 package org.pebbleos.phone
 
+import com.google.android.gms.wearable.DataMap
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.pebbleos.bridge.WatchOptions
 import org.pebbleos.wear.DisplaySample
@@ -22,19 +24,50 @@ class DisplayStyleTest {
     }
 
     @Test fun ignoresInvalidPresets() {
-        for (data in listOf(null, "", "area//0", "full/raw/-1", "area/paper/51", "invalid/paper/6", "area/raw/3/4")) {
+        for (data in listOf(null, "", "area//0", "full/raw/-1", "area/paper/51", "invalid/paper/6", "area/raw/3/4",
+            "area/raw/3/#123/50", "area/raw/3/FF112233/50", "area/raw/3/#12345Z/50",
+            "area/raw/3/#123456/-1", "area/raw/3/#123456/101", "area/raw/3/#123456/")) {
             assertNull(DisplayStyle.decode(data))
         }
     }
 
-    @Test fun existingGapPresetsExposePixelWidthWithoutChangingTheirStoredValue() {
-        val original = DisplayStyle.decode("area/paper/6")!!
-        assertEquals(94, original.pixelWidth)
-        for (width in 50..100) {
-            val style = original.withPixelWidth(width)
-            assertEquals(width, style.pixelWidth)
-            assertEquals("area/paper/${100 - width}", style.encode())
+    @Test fun oldPresetsKeepTheirThicknessAndOriginalGrid() {
+        for (thickness in 0..WatchOptions.MAX_SPACING) {
+            val style = DisplayStyle.decode("area/paper/$thickness")!!
+            assertEquals(thickness, style.spacing)
+            assertEquals(0xff1e2121.toInt(), style.gridColour)
+            assertEquals(100, style.gridOpacity)
+            assertFalse(style.customGrid)
+            assertEquals("area/paper/$thickness", style.encode())
         }
+    }
+
+    @Test fun customGridSurvivesPresetsEvenWhenHidden() {
+        assertEquals(0xff00aabb.toInt(), parseGridHex(" 00AaBb "))
+        assertEquals("#00AABB", gridHex(0xff00aabb.toInt()))
+        for (colour in gridColours.keys + 0xff00aabb.toInt()) {
+            for (opacity in listOf(0, 1, 50, 100)) {
+                val style = DisplayStyle(spacing = 25, gridColour = colour, gridOpacity = opacity)
+                assertEquals(style, DisplayStyle.decode(style.encode()))
+                assertEquals(opacity == 0, style.summary.contains("Grid off"))
+            }
+        }
+    }
+
+    @Test fun gridOptionsRoundTripOnlyOnWatchesAdvertisingBothKeys() {
+        val style = DisplayStyle("inset", "mono", 12, 0xff00aabb.toInt(), 42)
+        val map = DataMap()
+        style.writeTo(map, supportsGrid = false)
+        assertFalse(map.containsKey(WatchOptions.GRID_COLOUR))
+        assertFalse(map.containsKey(WatchOptions.GRID_OPACITY))
+        map.putInt(WatchOptions.GRID_COLOUR, style.gridColour)
+        assertFalse(DisplayStyle.supportsGrid(map))
+        assertEquals(DisplayStyle("inset", "mono", 12), DisplayStyle.read(map))
+        style.writeTo(map, supportsGrid = true)
+        assertTrue(DisplayStyle.supportsGrid(map))
+        assertEquals(style, DisplayStyle.read(map))
+        DisplayStyle().writeTo(map, supportsGrid = true)
+        assertEquals(DisplayStyle(), DisplayStyle.read(map))
     }
 
     @Test fun sampleUsesPanelScaleAndDoesNotSplitDuplicatedLegacyPixels() {
@@ -60,6 +93,13 @@ class DisplayStyleTest {
             assertFalse(baseline.contentEquals(DisplaySample.render(480, "area", colour, 6, false)))
         }
         assertFalse(baseline.contentEquals(DisplaySample.render(480, "area", "paper", 0, false)))
+        assertFalse(baseline.contentEquals(DisplaySample.render(480, "area", "paper", 6, false, -1, 100)))
+        assertFalse(baseline.contentEquals(DisplaySample.render(480, "area", "paper", 6, false,
+            WatchOptions.DEFAULT_GRID_COLOUR, 50)))
+        for (scaling in scaleNames.keys) {
+            assertArrayEquals(DisplaySample.render(480, scaling, "paper", 0, false),
+                DisplaySample.render(480, scaling, "paper", 50, false, -1, 0))
+        }
     }
 
     @Test fun insetRespectsTouchOnlyAndFixedSizesAreCentred() {

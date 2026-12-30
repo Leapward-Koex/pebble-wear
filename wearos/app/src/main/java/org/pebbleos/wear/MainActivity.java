@@ -106,7 +106,8 @@ public final class MainActivity extends FragmentActivity
             applyInputOptions();
         }
         if (key == null || WatchOptions.SCALING.equals(key) || WatchOptions.COLOUR.equals(key)
-                || WatchOptions.SPACING.equals(key) || DisplayProfiles.isProfile(key)) {
+                || WatchOptions.SPACING.equals(key) || WatchOptions.GRID_COLOUR.equals(key)
+                || WatchOptions.GRID_OPACITY.equals(key) || DisplayProfiles.isProfile(key)) {
             applyDisplayOptions();
         }
         if (key == null || WatchOptions.AOD_MODE.equals(key) || WatchOptions.AOD_DATE.equals(key)
@@ -137,7 +138,8 @@ public final class MainActivity extends FragmentActivity
             displayedFace = RuntimeBridge.INSTANCE.activeFace();
             var style = DisplayProfiles.read(runtimeOptions, displayedFace);
             view.displayOptions(style.getString(WatchOptions.SCALING), style.getString(WatchOptions.COLOUR),
-                    style.getInt(WatchOptions.SPACING));
+                    style.getInt(WatchOptions.SPACING), style.getInt(WatchOptions.GRID_COLOUR),
+                    style.getInt(WatchOptions.GRID_OPACITY));
         }
     }
     private void applyAmbientOptions() {

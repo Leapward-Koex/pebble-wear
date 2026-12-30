@@ -45,6 +45,8 @@ public final class DisplayOptionsTest {
         assertEquals("area", defaults.getString(SCALING));
         assertEquals("paper", defaults.getString(COLOUR));
         assertEquals(6, defaults.getInt(SPACING, -1));
+        assertEquals(DEFAULT_GRID_COLOUR, defaults.getInt(GRID_COLOUR));
+        assertEquals(DEFAULT_GRID_OPACITY, defaults.getInt(GRID_OPACITY, -1));
 
         var scaling = command(SCALING);
         for (String mode : new String[]{"area", "nearest", "full", "inset", "double", "triple"}) {
@@ -113,6 +115,8 @@ public final class DisplayOptionsTest {
         style.putString(SCALING, "nearest");
         style.putString(COLOUR, "sunlight");
         style.putInt(SPACING, 10);
+        style.putInt(GRID_COLOUR, 0xff112233);
+        style.putInt(GRID_OPACITY, 0);
         request.putDataMap(APPEARANCE, style);
         var saved = roundTrip(request);
         assertEquals(DEFAULT_COLOUR, saved.getString(COLOUR));
@@ -133,5 +137,66 @@ public final class DisplayOptionsTest {
         request.putString(ACTIVE_FACE, "Winter");
         assertTrue(roundTrip(request).getDataMap(PROFILES).isEmpty());
         assertEquals(style, DisplayProfiles.read(preferences, "Winter"));
+    }
+
+    @Test public void oldCompanionsPreserveGeneralAndPerFaceGridValues() throws IOException {
+        var prefs = context.getSharedPreferences(RuntimeService.PREFS, Context.MODE_PRIVATE);
+        prefs.edit().putString("profile.Summer", "area,raw,9").apply();
+        var request = command(APPEARANCE);
+        request.putString(ACTIVE_FACE, "");
+        var style = DisplayProfiles.read(prefs, "");
+        style.putInt(GRID_COLOUR, 0xff123456);
+        style.putInt(GRID_OPACITY, 75);
+        request.putDataMap(APPEARANCE, style);
+        var saved = roundTrip(request);
+        assertEquals(0xff123456, saved.getInt(GRID_COLOUR));
+        assertEquals(75, saved.getInt(GRID_OPACITY));
+        var summer = saved.getDataMap(PROFILES).getDataMap("Summer");
+        assertEquals(9, summer.getInt(SPACING));
+        assertEquals(DEFAULT_GRID_COLOUR, summer.getInt(GRID_COLOUR));
+        assertEquals(DEFAULT_GRID_OPACITY, summer.getInt(GRID_OPACITY));
+
+        request.putString(ACTIVE_FACE, "Winter");
+        style.putInt(GRID_COLOUR, 0xffffffff);
+        style.putInt(GRID_OPACITY, 0);
+        roundTrip(request);
+        style.remove(GRID_COLOUR);
+        style.remove(GRID_OPACITY);
+        style.putInt(SPACING, 13);
+        roundTrip(request);
+        request.putString(ACTIVE_FACE, "");
+        style.putInt(SPACING, 18);
+        var reply = roundTrip(request);
+        assertEquals(18, reply.getInt(SPACING));
+        assertEquals(0xff123456, reply.getInt(GRID_COLOUR));
+        assertEquals(75, reply.getInt(GRID_OPACITY));
+        var winter = reply.getDataMap(PROFILES).getDataMap("Winter");
+        assertEquals(13, winter.getInt(SPACING));
+        assertEquals(0xffffffff, winter.getInt(GRID_COLOUR));
+        assertEquals(0, winter.getInt(GRID_OPACITY, -1));
+    }
+
+    @Test public void invalidGridEditsAreRejectedAtomically() throws IOException {
+        var prefs = context.getSharedPreferences(RuntimeService.PREFS, Context.MODE_PRIVATE);
+        var before = roundTrip(command("read"));
+        for (String face : new String[]{"", "Winter"}) {
+            var request = command(APPEARANCE);
+            request.putString(ACTIVE_FACE, face);
+            var style = DisplayProfiles.read(prefs, face);
+            style.putInt(SPACING, 20);
+            request.putDataMap(APPEARANCE, style);
+            style.putInt(GRID_COLOUR, 0x80112233);
+            assertThrows(IllegalArgumentException.class, () -> roundTrip(request));
+            style.putInt(GRID_COLOUR, 0xff112233);
+            for (int percent : new int[]{-1, 101}) {
+                style.putInt(GRID_OPACITY, percent);
+                assertThrows(IllegalArgumentException.class, () -> roundTrip(request));
+            }
+            style.putString(GRID_OPACITY, "25");
+            assertThrows(IllegalArgumentException.class, () -> roundTrip(request));
+            style.remove(GRID_OPACITY);
+            assertThrows(IllegalArgumentException.class, () -> roundTrip(request));
+            assertEquals(before, roundTrip(command("read")));
+        }
     }
 }

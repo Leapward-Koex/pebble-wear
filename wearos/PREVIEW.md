@@ -16,7 +16,7 @@ target branch. The upstream release workflow stays separate.
 ## What runs
 
 - Gradle builds both release APKs, runs the phone JVM tests and runs the
-  watch display policy, motion sampling and diagnostic trial tests on the JVM.
+  watch pixel scaling, display policy, motion sampling and diagnostic trial tests on the JVM.
   It also compiles the Android watch tests. Device behaviour still needs a watch.
 - The build checks the package IDs, versions, archive integrity and the
   eight native and firmware files. A separate runner downloads the unsigned

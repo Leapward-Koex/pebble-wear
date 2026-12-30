@@ -62,6 +62,30 @@ public class BackupWireTest {
         assertThrows(IOException.class, () -> BackupSettings.encode(Map.of(WatchOptions.ADAPTIVE_MOTION, "false")));
     }
 
+    @Test public void pixelGridAndLegacyProfilesSurviveBackupTogether() throws Exception {
+        var settings = new HashMap<>(SETTINGS);
+        settings.put(WatchOptions.GRID_COLOUR, 0xff123456);
+        settings.put(WatchOptions.GRID_OPACITY, 0);
+        var dark = new WatchOptions.DisplayProfile("nearest", "raw", 50, 0xff000000, 65);
+        settings.put("profile.Dark", dark.encode());
+        var restored = BackupSettings.decode(BackupSettings.encode(settings));
+        assertEquals(settings, restored);
+        assertEquals(dark, WatchOptions.DisplayProfile.parse((String) restored.get("profile.Dark")));
+        assertEquals(new WatchOptions.DisplayProfile("area", "paper", 6, 0xff1e2121, 100),
+                WatchOptions.DisplayProfile.parse((String) restored.get("profile.Snow")));
+    }
+
+    @Test public void invalidPixelGridSettingsCannotEnterABackup() {
+        for (Map<String, ?> invalid : List.of(
+                Map.of(WatchOptions.GRID_COLOUR, 0x7f123456), Map.of(WatchOptions.GRID_COLOUR, "red"),
+                Map.of(WatchOptions.GRID_OPACITY, -1), Map.of(WatchOptions.GRID_OPACITY, 101),
+                Map.of(WatchOptions.GRID_OPACITY, "50"), Map.of("profile.Snow", "area,paper,6,-1"),
+                Map.of("profile.Snow", "area,paper,6,0,100"), Map.of("profile.Snow", "area,paper,6,-1,101"),
+                Map.of("profile.Snow", "area,paper,6,-1,50,"))) {
+            assertThrows(IOException.class, () -> BackupSettings.encode(invalid));
+        }
+    }
+
     @Test public void launcherPreferencesAreOptionalAndValidated() throws Exception {
         var older = Map.of(WatchOptions.TOUCH_ONLY, true);
         assertEquals(older, BackupSettings.decode(BackupSettings.encode(older)));

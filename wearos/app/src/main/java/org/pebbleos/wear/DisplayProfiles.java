@@ -3,6 +3,7 @@ package org.pebbleos.wear;
 import android.content.SharedPreferences;
 import com.google.android.gms.wearable.DataMap;
 import org.pebbleos.bridge.WatchOptions;
+import org.pebbleos.bridge.WatchOptions.DisplayProfile;
 
 final class DisplayProfiles {
     private static final String PREFIX = "profile.";
@@ -20,26 +21,23 @@ final class DisplayProfiles {
 
     static DataMap read(SharedPreferences preferences, String face) {
         DataMap settings = new DataMap();
-        String profile = face.isEmpty() ? null : preferences.getString(PREFIX + face, null);
+        String encoded = face.isEmpty() ? null : preferences.getString(PREFIX + face, null);
+        DisplayProfile profile = encoded == null ? null : DisplayProfile.parse(encoded);
         if (profile != null) {
-            String[] parts = profile.split(",", -1);
-            if (parts.length == 3 && WatchOptions.validScaling(parts[0]) && WatchOptions.validColour(parts[1])) {
-                try {
-                    int spacing = Integer.parseInt(parts[2]);
-                    if (WatchOptions.validSpacing(spacing)) {
-                        settings.putString(WatchOptions.SCALING, parts[0]);
-                        settings.putString(WatchOptions.COLOUR, parts[1]);
-                        settings.putInt(WatchOptions.SPACING, spacing);
-                        return settings;
-                    }
-                } catch (NumberFormatException ignored) {
-                    // A corrupt entry falls back to the general display settings.
-                }
-            }
+            settings.putString(WatchOptions.SCALING, profile.scaling());
+            settings.putString(WatchOptions.COLOUR, profile.colour());
+            settings.putInt(WatchOptions.SPACING, profile.spacing());
+            settings.putInt(WatchOptions.GRID_COLOUR, profile.gridColour());
+            settings.putInt(WatchOptions.GRID_OPACITY, profile.gridOpacity());
+            return settings;
         }
         settings.putString(WatchOptions.SCALING, preferences.getString(WatchOptions.SCALING, WatchOptions.DEFAULT_SCALING));
         settings.putString(WatchOptions.COLOUR, preferences.getString(WatchOptions.COLOUR, WatchOptions.DEFAULT_COLOUR));
         settings.putInt(WatchOptions.SPACING, preferences.getInt(WatchOptions.SPACING, WatchOptions.DEFAULT_SPACING));
+        settings.putInt(WatchOptions.GRID_COLOUR,
+                preferences.getInt(WatchOptions.GRID_COLOUR, WatchOptions.DEFAULT_GRID_COLOUR));
+        settings.putInt(WatchOptions.GRID_OPACITY,
+                preferences.getInt(WatchOptions.GRID_OPACITY, WatchOptions.DEFAULT_GRID_OPACITY));
         return settings;
     }
 
@@ -66,22 +64,28 @@ final class DisplayProfiles {
             preferences.edit().remove(PREFIX + face).apply();
             return;
         }
-        if (settings == null || !WatchOptions.validScaling(settings.getString(WatchOptions.SCALING))
-                || !WatchOptions.validColour(settings.getString(WatchOptions.COLOUR))
-                || !(settings.get(WatchOptions.SPACING) instanceof Integer spacing)
-                || !WatchOptions.validSpacing(spacing)) {
+        if (settings == null || !(settings.get(WatchOptions.SCALING) instanceof String scaling)
+                || !(settings.get(WatchOptions.COLOUR) instanceof String colour)
+                || !(settings.get(WatchOptions.SPACING) instanceof Integer spacing)) {
             throw new IllegalArgumentException("Invalid display style");
         }
-        String scaling = settings.getString(WatchOptions.SCALING);
-        String colour = settings.getString(WatchOptions.COLOUR);
+        // Older companions only send scaling, colour filter and spacing.
+        DataMap grid = settings.containsKey(WatchOptions.GRID_COLOUR) || settings.containsKey(WatchOptions.GRID_OPACITY)
+                ? settings : read(preferences, face);
+        if (!(grid.get(WatchOptions.GRID_COLOUR) instanceof Integer gridColour)
+                || !(grid.get(WatchOptions.GRID_OPACITY) instanceof Integer gridOpacity)) {
+            throw new IllegalArgumentException("Invalid pixel grid");
+        }
+        var profile = new DisplayProfile(scaling, colour, spacing, gridColour, gridOpacity);
         if (face.isEmpty()) {
             preferences.edit().putString(WatchOptions.SCALING, scaling).putString(WatchOptions.COLOUR, colour)
-                    .putInt(WatchOptions.SPACING, spacing).apply();
+                    .putInt(WatchOptions.SPACING, spacing).putInt(WatchOptions.GRID_COLOUR, gridColour)
+                    .putInt(WatchOptions.GRID_OPACITY, gridOpacity).apply();
         } else {
             if (!preferences.contains(PREFIX + face) && all(preferences).size() >= WatchOptions.MAX_PROFILES) {
                 throw new IllegalArgumentException("Too many watch face profiles");
             }
-            preferences.edit().putString(PREFIX + face, scaling + "," + colour + "," + spacing).apply();
+            preferences.edit().putString(PREFIX + face, profile.encode()).apply();
         }
     }
 }

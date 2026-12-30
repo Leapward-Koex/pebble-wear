@@ -32,10 +32,14 @@ public final class WatchOptions {
     public static final String COLOUR = "colour";
     public static final String SPACING = "spacing";
     public static final String SPACING_LIMIT = "spacingLimit";
+    public static final String GRID_COLOUR = "gridColour";
+    public static final String GRID_OPACITY = "gridOpacity";
     public static final String DEFAULT_SCALING = "area";
     public static final String DEFAULT_COLOUR = "paper";
     public static final int DEFAULT_SPACING = 6;
     public static final int MAX_SPACING = 50;
+    public static final int DEFAULT_GRID_COLOUR = 0xff1e2121;
+    public static final int DEFAULT_GRID_OPACITY = 100;
     public static final String AOD_MODE = "aodMode";
     public static final String AOD_DATE = "aodDate";
     public static final String AOD_BATTERY = "aodBattery";
@@ -81,6 +85,40 @@ public final class WatchOptions {
 
     public static boolean validSpacing(int value) {
         return value >= 0 && value <= MAX_SPACING;
+    }
+
+    public static boolean validGridColour(int value) {
+        return (value >>> 24) == 0xff;
+    }
+
+    public static boolean validGridOpacity(int value) {
+        return value >= 0 && value <= 100;
+    }
+
+    /** Watch preferences and backups share the same per-face format. */
+    public record DisplayProfile(String scaling, String colour, int spacing, int gridColour, int gridOpacity) {
+        public DisplayProfile {
+            if (!validScaling(scaling) || !validColour(colour) || !validSpacing(spacing)
+                    || !validGridColour(gridColour) || !validGridOpacity(gridOpacity)) {
+                throw new IllegalArgumentException("Invalid display style");
+            }
+        }
+
+        public String encode() {
+            return scaling + "," + colour + "," + spacing + "," + gridColour + "," + gridOpacity;
+        }
+
+        public static DisplayProfile parse(String value) {
+            String[] fields = value.split(",", 6);
+            if (fields.length != 3 && fields.length != 5) return null;
+            try {
+                return new DisplayProfile(fields[0], fields[1], Integer.parseInt(fields[2]),
+                        fields.length == 3 ? DEFAULT_GRID_COLOUR : Integer.parseInt(fields[3]),
+                        fields.length == 3 ? DEFAULT_GRID_OPACITY : Integer.parseInt(fields[4]));
+            } catch (IllegalArgumentException invalid) {
+                return null;
+            }
+        }
     }
 
     public static boolean validAodMode(String value) {

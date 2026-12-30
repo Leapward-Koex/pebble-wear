@@ -10,14 +10,18 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.view.Window
 import android.widget.Button
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Toast
+import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
@@ -72,11 +76,13 @@ class DisplayEditor : DialogFragment() {
     private val panelSize by lazy { options.getInt(WatchOptions.PANEL_SIZE).takeIf { it in 260..800 } ?: 480 }
     private val touchOnly by lazy { options.getBoolean(WatchOptions.TOUCH_ONLY) }
     private val spacingLimit by lazy { DisplayStyle.spacingLimit(options) }
+    private val supportsGrid by lazy { DisplayStyle.supportsGrid(options) }
     private var face = ""
     private var draft = DisplayStyle()
     private var zoomed = false
     private val preview = MutableStateFlow<DisplayStyle?>(draft)
     private var rendering: Job? = null
+    private var picker: AlertDialog? = null
     private lateinit var controls: LinearLayout
 
     private fun current() = profiles?.getDataMap(face)?.let { DisplayStyle.read(it) } ?: defaults
@@ -147,7 +153,8 @@ class DisplayEditor : DialogFragment() {
                 preview.collect { selection ->
                     val style = selection ?: current()
                     val bitmap = withContext(Dispatchers.Default) {
-                        val pixels = DisplaySample.render(resolution, style.scaling, style.colour, style.spacing, hideButtons)
+                        val pixels = DisplaySample.render(resolution, style.scaling, style.colour, style.spacing,
+                            hideButtons, style.gridColour, style.gridOpacity)
                         Bitmap.createBitmap(pixels, resolution, resolution, Bitmap.Config.ARGB_8888).apply {
                             density = Bitmap.DENSITY_NONE
                         }
@@ -188,21 +195,24 @@ class DisplayEditor : DialogFragment() {
     }
 
     override fun onDestroyView() {
+        picker?.dismiss()
+        picker = null
         rendering?.cancel()
         super.onDestroyView()
     }
 
-    private fun supportsWidth(style: DisplayStyle): Boolean {
-        if (style.spacing <= spacingLimit) {
-            return true
+    private fun supported(style: DisplayStyle): Boolean {
+        val message = when {
+            style.spacing > spacingLimit -> "Update the watch for grid lines thicker than $spacingLimit%."
+            style.customGrid && !supportsGrid -> "Update the watch to use grid colour and opacity."
+            else -> return true
         }
-        Toast.makeText(requireContext(), "Update the watch to use pixel widths below ${100 - spacingLimit}%.",
-            Toast.LENGTH_LONG).show()
+        Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
         return false
     }
 
     private fun save(style: DisplayStyle?) {
-        if (style != null && !supportsWidth(style)) {
+        if (style != null && !supported(style)) {
             return
         }
         val saved = profiles
@@ -236,46 +246,34 @@ class DisplayEditor : DialogFragment() {
             }
             add(controls, row(context, "Apply to · $target", detail, ::chooseTarget), 8)
         }
-        val widthLabel = title(context, "", 16, INK)
         val gapLabel = text(context, "", 14, MUTED)
-        val slider = SeekBar(context).apply {
-            max = 100
-            min = 100 - spacingLimit
-            progress = draft.pixelWidth
-            keyProgressIncrement = 1
-            minimumHeight = dp(context, 44)
-            contentDescription = "Pixel width"
-        }
-        fun showWidth() {
-            widthLabel.text = "Pixel width · ${draft.pixelWidth}%"
+        fun showGap() {
             val pitch = DisplaySample.pixelPitch(panelSize, draft.scaling, draft.spacing, touchOnly)
             val gap = pitch * draft.spacing / 100
-            gapLabel.text = if (draft.spacing == 0) {
-                "No gap"
-            } else {
-                "%.2f px wide · %d%% gap (%.2f watch px)".format(pitch - gap, draft.spacing, gap)
-            }
-            if (Build.VERSION.SDK_INT >= 30) {
-                slider.stateDescription = "${draft.pixelWidth}%"
+            gapLabel.text = when {
+                draft.spacing == 0 -> "Grid off · Increase thickness to show lines"
+                draft.gridOpacity == 0 -> "%.2f watch px · Transparent".format(gap)
+                else -> "%.2f watch px between pixels".format(gap)
             }
         }
-        showWidth()
-        slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(slider: SeekBar, progress: Int, fromUser: Boolean) {
-                if (fromUser) {
-                    draft = draft.withPixelWidth(progress)
-                    preview.value = draft
-                    showWidth()
-                }
+        showGap()
+        percentSlider("Grid line thickness", draft.spacing, spacingLimit, gapLabel) {
+            draft = draft.copy(spacing = it)
+            showGap()
+        }
+        if (supportsGrid) {
+            percentSlider("Grid opacity", draft.gridOpacity, 100) {
+                draft = draft.copy(gridOpacity = it)
+                showGap()
             }
-            override fun onStartTrackingTouch(slider: SeekBar) {}
-            override fun onStopTrackingTouch(slider: SeekBar) {}
-        })
-        add(controls, widthLabel, 0)
-        add(controls, gapLabel, 0)
-        add(controls, slider, 4)
+            val colour = row(context, "Grid colour", draft.gridName, ::chooseGridColour)
+            colour.addView(swatch(draft.gridColour), 1)
+            add(controls, colour, 8)
+        } else {
+            add(controls, text(context, "Update the watch to adjust grid colour and opacity.", 14, MUTED), 8)
+        }
         if (spacingLimit < WatchOptions.MAX_SPACING) {
-            add(controls, text(context, "Update the watch for centred gaps and widths below ${100 - spacingLimit}%.", 14, MUTED), 8)
+            add(controls, text(context, "This watch supports grid lines up to $spacingLimit% thick.", 14, MUTED), 8)
         }
         add(controls, row(context, "Colour filter", colourNames.getValue(draft.colour)) {
             choose("Colour filter", colourNames, draft.colour) { refresh(draft.copy(colour = it)) }
@@ -285,7 +283,7 @@ class DisplayEditor : DialogFragment() {
         }, 8)
         add(controls, row(context, "Presets", "Save, load or manage styles on this phone") {
             DisplayPresets(context).show(draft) { preset ->
-                if (supportsWidth(preset)) {
+                if (supported(preset)) {
                     refresh(preset)
                 }
             }
@@ -298,7 +296,7 @@ class DisplayEditor : DialogFragment() {
             else -> "Blends the edges of pixels to keep lines even."
         }
         add(controls, text(context, note, 14, MUTED), 10)
-        add(controls, button(context, "Restore Area · Paper · ${DisplayStyle().pixelWidth}% width", SURFACE, FOREST, LINE) {
+        add(controls, button(context, "Restore display defaults", SURFACE, FOREST, LINE) {
             refresh(DisplayStyle())
         }, 8)
         if (face.isNotEmpty() && profiles?.containsKey(face) == true) {
@@ -307,6 +305,106 @@ class DisplayEditor : DialogFragment() {
                     .setMessage("This face will use the watch default.").setNegativeButton("Cancel", null)
                     .setPositiveButton("Remove") { _, _ -> save(null) }.show()
             }, 8)
+        }
+    }
+
+    private fun percentSlider(name: String, value: Int, limit: Int, detail: View? = null, change: (Int) -> Unit) {
+        val context = requireContext()
+        val label = title(context, "$name · $value%", 16, INK)
+        val slider = SeekBar(context).apply {
+            max = limit
+            progress = value
+            keyProgressIncrement = 1
+            minimumHeight = dp(context, 48)
+            contentDescription = name
+            if (Build.VERSION.SDK_INT >= 30) stateDescription = "$value%"
+        }
+        slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(slider: SeekBar, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                change(progress)
+                preview.value = draft
+                label.text = "$name · $progress%"
+                if (Build.VERSION.SDK_INT >= 30) slider.stateDescription = "$progress%"
+            }
+            override fun onStartTrackingTouch(slider: SeekBar) {}
+            override fun onStopTrackingTouch(slider: SeekBar) {}
+        })
+        add(controls, label, 0)
+        if (detail != null) add(controls, detail, 0)
+        add(controls, slider, 4)
+    }
+
+    private fun swatch(colour: Int) = View(requireContext()).apply {
+        layoutParams = LinearLayout.LayoutParams(dp(context, 28), dp(context, 28))
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(colour)
+            setStroke(dp(context, 1), context.getColor(LINE))
+        }
+    }
+
+    private fun chooseGridColour() {
+        val context = requireContext()
+        val content = Ui.column(context)
+        val inset = dp(context, 20)
+        content.setPadding(inset, 0, inset, 0)
+        val sample = swatch(draft.gridColour)
+        val field = EditText(context).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            hint = "#RRGGBB"
+            contentDescription = "Hex colour"
+            setSingleLine()
+            setText(gridHex(draft.gridColour))
+            selectAll()
+            doAfterTextChanged { value ->
+                val colour = parseGridHex(value.toString())
+                sample.visibility = if (colour == null) View.INVISIBLE else View.VISIBLE
+                if (colour != null) (sample.background as GradientDrawable).setColor(colour)
+            }
+        }
+        val custom = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(field, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(sample)
+        }
+        add(content, custom, 8)
+        for (pair in gridColours.entries.chunked(2)) {
+            val choices = LinearLayout(context)
+            for ((colour, name) in pair) {
+                val chip = LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(context, 48)
+                    background = tap(context, SURFACE, 14, LINE)
+                    isFocusable = true
+                    val pad = dp(context, 8)
+                    setPadding(pad, pad, pad, pad)
+                    addView(swatch(colour))
+                    addView(text(context, name, 14, INK).apply { setPaddingRelative(pad, 0, 0, 0) })
+                    setOnClickListener {
+                        field.setText(gridHex(colour))
+                        field.selectAll()
+                    }
+                }
+                choices.addView(chip, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (choices.childCount > 0) marginStart = dp(context, 8)
+                })
+            }
+            add(content, choices, 8)
+        }
+        val dialog = AlertDialog.Builder(context).setTitle("Grid colour")
+            .setView(ScrollView(context).apply { addView(content) })
+            .setPositiveButton("Preview", null).setNegativeButton("Cancel", null).show()
+        picker = dialog
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val colour = parseGridHex(field.text.toString())
+            if (colour == null) {
+                field.error = "Enter six hex digits, e.g. #1E2121."
+            } else {
+                dialog.dismiss()
+                refresh(draft.copy(gridColour = colour))
+            }
         }
     }
 

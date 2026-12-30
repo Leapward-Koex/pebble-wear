@@ -6,6 +6,50 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class PixelScalerTest {
+    @Test public void gridColourAndOpacityApplyOnlyOnceEvenAtCrossings() {
+        int[] source = new int[180 * 180];
+        Arrays.fill(source, 0xffffffff);
+        int center = 181 * 360 + 181;
+        int grid = 0xff1256d4;
+        for (int opacity : new int[]{50, 100}) {
+            int[] image = new PixelScaler(180, 360, "double", 50, grid, opacity).render(source, null, null);
+            int line = opacity == 100 ? grid : 0xff89abea;
+            assertEquals(0xffffffff, image[center]);
+            assertEquals(line, image[center + 1]);
+            assertEquals(line, image[center + 360]);
+            assertEquals(line, image[center + 361]);
+        }
+    }
+
+    @Test public void transparentGridAndZeroThicknessBothRestoreTheOriginalArtwork() {
+        int[] source = new Random(313).ints(180 * 180).toArray();
+        for (int panel : new int[]{360, 480}) {
+            for (String mode : new String[]{"area", "nearest", "full"}) {
+                int[] plain = new PixelScaler(180, panel, mode, 0).render(source, null, null);
+                assertArrayEquals(plain, new PixelScaler(180, panel, mode, 50, 0xff1acc80, 0)
+                        .render(source, null, null));
+                assertArrayEquals(plain, new PixelScaler(180, panel, mode, 0, 0xff1acc80, 70)
+                        .render(source, null, null));
+            }
+        }
+    }
+
+    @Test public void fractionalOpacityBlendsTheOriginalArtWithTheSameGridAtFullStrength() {
+        int[] source = new Random(913).ints(260 * 260).toArray();
+        int[] palette = PebblePalette.create("paper");
+        for (String mode : new String[]{"area", "nearest", "full"}) {
+            int[] off = new PixelScaler(260, 432, mode, 0).render(source, null, palette);
+            int[] full = new PixelScaler(260, 432, mode, 36, 0xff34afda, 100).render(source, null, palette);
+            int[] half = new PixelScaler(260, 432, mode, 36, 0xff34afda, 50).render(source, null, palette);
+            for (int i = 0; i < half.length; i++) {
+                for (int shift = 0; shift < 24; shift += 8) {
+                    int average = (((off[i] >>> shift) & 255) + ((full[i] >>> shift) & 255) + 1) / 2;
+                    assertEquals(average, (half[i] >>> shift) & 255);
+                }
+            }
+        }
+    }
+
     @Test public void directAreaBlendsOnlyTheBoundaryAtFractionalScale() {
         int[] source = new int[180 * 180];
         for (int row = 0; row < 180; row++) {

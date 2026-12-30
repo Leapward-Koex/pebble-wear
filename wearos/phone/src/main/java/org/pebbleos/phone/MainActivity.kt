@@ -1224,7 +1224,7 @@ class MainActivity : FragmentActivity() {
         section("Display appearance")
         if (!options.containsKey(WatchOptions.SCALING) || !options.containsKey(WatchOptions.COLOUR) ||
             !options.containsKey(WatchOptions.SPACING)) {
-            copy("Update Pebble Full on your watch to adjust scaling, colour and pixel width.")
+            copy("Update Pebble Full on your watch to adjust scaling, colour and grid lines.")
             return
         }
         row("Preview & presets", "Default · " + DisplayStyle.read(options).summary) {
@@ -1245,12 +1245,16 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun saveAppearance(face: String, style: DisplayStyle?) {
-        val latest = watchOptions
-        if (style != null && latest != null && style.spacing > DisplayStyle.spacingLimit(latest)) {
-            report("The watch does not support this pixel width. Update the watch and try again.")
+        val latest = watchOptions ?: run {
+            report("Refresh watch settings and try again.")
             return
         }
-        if (latest?.containsKey(WatchOptions.PROFILES) == false && face.isEmpty() && style != null) {
+        val supportsGrid = DisplayStyle.supportsGrid(latest)
+        if (style != null && (style.spacing > DisplayStyle.spacingLimit(latest) || style.customGrid && !supportsGrid)) {
+            report("Update the watch to use these grid settings.")
+            return
+        }
+        if (!latest.containsKey(WatchOptions.PROFILES) && face.isEmpty() && style != null && !supportsGrid) {
             editSetting(WatchOptions.SCALING) { putString(WatchOptions.SCALING, style.scaling) }
             editSetting(WatchOptions.COLOUR) { putString(WatchOptions.COLOUR, style.colour) }
             editSetting(WatchOptions.SPACING) { putInt(WatchOptions.SPACING, style.spacing) }
@@ -1259,7 +1263,7 @@ class MainActivity : FragmentActivity() {
         editSetting(WatchOptions.APPEARANCE) {
             putString(WatchOptions.ACTIVE_FACE, face)
             if (style != null) {
-                putDataMap(WatchOptions.APPEARANCE, DataMap().also(style::writeTo))
+                putDataMap(WatchOptions.APPEARANCE, DataMap().apply { style.writeTo(this, supportsGrid) })
             }
         }
     }

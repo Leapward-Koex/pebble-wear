@@ -37,7 +37,7 @@ unzip -q "$source_apk" assets/guest/{flash.bin,pebbleos.elf,keymaps/en-us,sha256
 # These instrumentation suites also run on a plain JVM in the temporary checkout.
 watch_tests=java/org/pebbleos/wear
 mkdir -p "$project/app/src/test/$watch_tests"
-cp "$project/app/src/androidTest/$watch_tests"/{MotionSamplingTest,MotionTrialTest,DisplayPolicyTest}.java "$project/app/src/test/$watch_tests/"
+cp "$project/app/src/androidTest/$watch_tests"/{MotionSamplingTest,MotionTrialTest,DisplayPolicyTest,PixelScalerTest}.java "$project/app/src/test/$watch_tests/"
 printf "\ndependencies { testImplementation 'junit:junit:4.13.2' }\n" >> "$project/app/build.gradle"
 
 "$project/gradlew" -p "$project" --no-daemon --build-cache --console=plain \

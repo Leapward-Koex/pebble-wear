@@ -12,11 +12,13 @@ public final class BackupSettings {
     private static final Set<String> STYLES = new HashSet<>(Arrays.asList(WatchOptions.DISPLAY, WatchOptions.GESTURE_UP,
             WatchOptions.GESTURE_DOWN, WatchOptions.SCALING, WatchOptions.COLOUR, WatchOptions.AOD_MODE,
             WatchOptions.LAUNCHER_LAYOUT, AmbientStyle.KEY));
+    private static final Set<String> INTEGERS = new HashSet<>(Arrays.asList(WatchOptions.SPACING,
+            WatchOptions.GRID_COLOUR, WatchOptions.GRID_OPACITY));
 
     private BackupSettings() {}
 
     public static boolean portable(String key) {
-        return FLAGS.contains(key) || STYLES.contains(key) || WatchOptions.SPACING.equals(key)
+        return FLAGS.contains(key) || STYLES.contains(key) || INTEGERS.contains(key)
                 || WatchOptions.RUNNING_APPS.equals(key) || key.startsWith(PROFILE);
     }
 
@@ -42,10 +44,9 @@ public final class BackupSettings {
                     }
                 } else if (FLAGS.contains(key) && value instanceof Boolean flag) {
                     output.writeBoolean(flag);
-                } else if (WatchOptions.SPACING.equals(key) && value instanceof Integer spacing) {
-                    output.writeInt(spacing);
-                } else if (value instanceof String text && !FLAGS.contains(key)
-                        && !WatchOptions.SPACING.equals(key)) {
+                } else if (INTEGERS.contains(key) && value instanceof Integer number) {
+                    output.writeInt(number);
+                } else if (value instanceof String text && !FLAGS.contains(key) && !INTEGERS.contains(key)) {
                     output.writeUTF(text);
                 } else {
                     throw invalid();
@@ -62,7 +63,7 @@ public final class BackupSettings {
         int profiles = 0;
         try (var input = new DataInputStream(new ByteArrayInputStream(encoded))) {
             int count = input.readInt();
-            if (count < 0 || count > WatchOptions.MAX_PROFILES + STYLES.size() + FLAGS.size() + 2) {
+            if (count < 0 || count > WatchOptions.MAX_PROFILES + STYLES.size() + FLAGS.size() + INTEGERS.size() + 1) {
                 throw invalid();
             }
             for (int index = 0; index < count; index++) {
@@ -89,17 +90,17 @@ public final class BackupSettings {
                         throw invalid();
                     }
                     result.put(key, flag == 1);
-                } else if (WatchOptions.SPACING.equals(key)) {
-                    int spacing = input.readInt();
-                    if (!WatchOptions.validSpacing(spacing)) {
+                } else if (INTEGERS.contains(key)) {
+                    int number = input.readInt();
+                    if (!validInteger(key, number)) {
                         throw invalid();
                     }
-                    result.put(key, spacing);
+                    result.put(key, number);
                 } else {
                     String value = input.readUTF();
                     if (key.startsWith(PROFILE)) {
                         if (++profiles > WatchOptions.MAX_PROFILES || !validName(key.substring(PROFILE.length()))
-                                || !validProfile(value)) {
+                                || WatchOptions.DisplayProfile.parse(value) == null) {
                             throw invalid();
                         }
                     } else if (!validStyle(key, value)) {
@@ -130,14 +131,13 @@ public final class BackupSettings {
         };
     }
 
-    private static boolean validProfile(String value) {
-        String[] parts = value.split(",", 4);
-        try {
-            return parts.length == 3 && WatchOptions.validScaling(parts[0])
-                    && WatchOptions.validColour(parts[1]) && WatchOptions.validSpacing(Integer.parseInt(parts[2]));
-        } catch (NumberFormatException invalid) {
-            return false;
-        }
+    private static boolean validInteger(String key, int value) {
+        return switch (key) {
+            case WatchOptions.SPACING -> WatchOptions.validSpacing(value);
+            case WatchOptions.GRID_COLOUR -> WatchOptions.validGridColour(value);
+            case WatchOptions.GRID_OPACITY -> WatchOptions.validGridOpacity(value);
+            default -> false;
+        };
     }
 
     private static boolean validName(String name) {

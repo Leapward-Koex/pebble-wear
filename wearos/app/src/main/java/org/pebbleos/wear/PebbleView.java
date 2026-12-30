@@ -169,11 +169,13 @@ final class PebbleView extends View {
         }
     }
 
-    void displayOptions(String scaling, String colour, int spacing) {
+    void displayOptions(String scaling, String colour, int spacing, int gridColour, int gridOpacity) {
         boolean previousInset = renderer.inset();
         if (renderer.configure(WatchOptions.validScaling(scaling) ? scaling : WatchOptions.DEFAULT_SCALING,
                 WatchOptions.validColour(colour) ? colour : WatchOptions.DEFAULT_COLOUR,
-                WatchOptions.validSpacing(spacing) ? spacing : WatchOptions.DEFAULT_SPACING)) {
+                WatchOptions.validSpacing(spacing) ? spacing : WatchOptions.DEFAULT_SPACING,
+                WatchOptions.validGridColour(gridColour) ? gridColour : WatchOptions.DEFAULT_GRID_COLOUR,
+                WatchOptions.validGridOpacity(gridOpacity) ? gridOpacity : WatchOptions.DEFAULT_GRID_OPACITY)) {
             if (previousInset != renderer.inset()) {
                 controlsToggled = false;
             }

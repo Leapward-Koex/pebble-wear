@@ -20,6 +20,8 @@ final class DisplayShader {
             uniform shader palette;
             uniform float raw;
             uniform float size;
+            uniform float3 grid;
+            uniform float opacity;
 
             float3 colour(float2 indices) {
                 float2 location = floor(indices * 0.25);
@@ -33,7 +35,6 @@ final class DisplayShader {
             }
 
             float3 blendCells(float3 first, float3 second, float2 weights) {
-                float3 grid = float3(30, 33, 33);
                 return floor(grid + (first - grid) * weights.x + (second - grid) * weights.y + 0.5);
             }
 
@@ -47,23 +48,37 @@ final class DisplayShader {
                 float4 vertical = float4(axis.eval(float2(center.y, 0.5)));
                 float2 columns = horizontal.xy * 2048.0;
                 float2 rows = vertical.xy * 2048.0;
-                float3 top = blendCells(colour(float2(columns.x, rows.x)),
-                                        colour(float2(columns.y, rows.x)), horizontal.zw);
-                float3 bottom = blendCells(colour(float2(columns.x, rows.y)),
-                                           colour(float2(columns.y, rows.y)), horizontal.zw);
-                return half4(blendCells(top, bottom, vertical.zw) / 255.0, 1);
+                float3 a = colour(float2(columns.x, rows.x));
+                float3 b = colour(float2(columns.y, rows.x));
+                float3 c = colour(float2(columns.x, rows.y));
+                float3 d = colour(float2(columns.y, rows.y));
+                float3 top = blendCells(a, b, horizontal.zw);
+                float3 bottom = blendCells(c, d, horizontal.zw);
+                float3 result = blendCells(top, bottom, vertical.zw);
+                if (opacity < 1.0) {
+                    float x = axis.eval(float2(center.x, 1.5)).x;
+                    float y = axis.eval(float2(center.y, 1.5)).x;
+                    float3 upper = floor(mix(b, a, x) + 0.5);
+                    float3 lower = floor(mix(d, c, x) + 0.5);
+                    float3 art = floor(mix(lower, upper, y) + 0.5);
+                    result = floor(mix(art, result, opacity) + 0.5);
+                }
+                return half4(result / 255.0, 1);
             }
             """;
 
     private final RuntimeShader shader = new RuntimeShader(PROGRAM);
     private final Paint paint = new Paint();
+    private final int gridOpacity;
     private int sourceSize;
     private int outputSize;
     private int axisSpacing;
     private String mode;
     private long generation = Long.MIN_VALUE;
 
-    DisplayShader(int[] palette) {
+    DisplayShader(int[] palette, int gridColour, int gridOpacity) {
+        this.gridOpacity = gridOpacity;
+        shader.setFloatUniform("grid", (gridColour >> 16) & 255, (gridColour >> 8) & 255, gridColour & 255);
         shader.setFloatUniform("raw", palette == null ? 1f : 0f);
         Bitmap colours = palette == null ? Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
                 : Bitmap.createBitmap(palette, 64, 16, Bitmap.Config.ARGB_8888);
@@ -83,16 +98,22 @@ final class DisplayShader {
         return Half.toHalf((guest * 4 + (source & 3)) / 2048f);
     }
 
-    private static Bitmap axisBitmap(int side, int size, String mode, int spacing) {
+    private static Bitmap axisBitmap(int side, int size, String mode, int spacing, boolean translucent) {
         PixelScaler.Axis axis = new PixelScaler.Axis(side, size, mode, spacing);
         int[] samples = side == 180 ? LegacyFrame.sampleIndices() : null;
-        Bitmap bitmap = Bitmap.createBitmap(size, 1, Bitmap.Config.RGBA_F16);
+        Bitmap bitmap = Bitmap.createBitmap(size, translucent ? 2 : 1, Bitmap.Config.RGBA_F16);
         ByteBuffer values = ByteBuffer.allocate(bitmap.getByteCount()).order(ByteOrder.nativeOrder());
         for (int position = 0; position < size; position++) {
             values.putShort(coordinate(axis.first[position], samples));
             values.putShort(coordinate(axis.second[position], samples));
             values.putShort(Half.toHalf(axis.firstWeight[position] / 256f));
             values.putShort(Half.toHalf(axis.secondWeight[position] / 256f));
+        }
+        if (translucent) {
+            // Only a translucent grid needs a second row for the artwork underneath.
+            for (int weight : axis.baseWeight) {
+                values.putShort(Half.toHalf(weight / 256f)).putShort((short) 0).putInt(0);
+            }
         }
         values.rewind();
         bitmap.copyPixelsFromBuffer(values);
@@ -101,8 +122,11 @@ final class DisplayShader {
 
     void draw(Canvas canvas, Bitmap frame, long version, RectF display, int side, int size,
               String scaling, int spacing) {
+        if (gridOpacity == 0) spacing = 0;
         if (sourceSize != side || outputSize != size || !scaling.equals(mode) || axisSpacing != spacing) {
-            shader.setInputBuffer("axis", nearest(axisBitmap(side, size, scaling, spacing)));
+            float opacity = spacing == 0 ? 1f : PixelScaler.opacityWeight(gridOpacity) / 256f;
+            shader.setFloatUniform("opacity", opacity);
+            shader.setInputBuffer("axis", nearest(axisBitmap(side, size, scaling, spacing, opacity < 1f)));
             shader.setFloatUniform("size", size);
             sourceSize = side;
             outputSize = size;

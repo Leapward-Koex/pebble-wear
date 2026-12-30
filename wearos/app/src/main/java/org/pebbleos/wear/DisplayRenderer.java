@@ -15,6 +15,8 @@ final class DisplayRenderer {
     private String scaling = WatchOptions.DEFAULT_SCALING;
     private String colour = WatchOptions.DEFAULT_COLOUR;
     private int spacing = WatchOptions.DEFAULT_SPACING;
+    private int gridColour = WatchOptions.DEFAULT_GRID_COLOUR;
+    private int gridOpacity = WatchOptions.DEFAULT_GRID_OPACITY;
     private int[] pixels;
     private int[] palette;
     private long generation = Long.MIN_VALUE;
@@ -23,13 +25,17 @@ final class DisplayRenderer {
     private DisplayShader shader;
     private boolean shaderFailed;
 
-    boolean configure(String scaling, String colour, int spacing) {
-        if (this.scaling.equals(scaling) && this.colour.equals(colour) && this.spacing == spacing) {
+    boolean configure(String scaling, String colour, int spacing, int gridColour, int gridOpacity) {
+        if (gridOpacity == 0) spacing = 0;
+        if (this.scaling.equals(scaling) && this.colour.equals(colour) && this.spacing == spacing
+                && this.gridColour == gridColour && this.gridOpacity == gridOpacity) {
             return false;
         }
         this.scaling = scaling;
         this.colour = colour;
         this.spacing = spacing;
+        this.gridColour = gridColour;
+        this.gridOpacity = gridOpacity;
         palette = null;
         shader = null;
         guestSurface = null;
@@ -73,7 +79,7 @@ final class DisplayRenderer {
                     && canvas.isHardwareAccelerated()) {
                 try {
                     if (shader == null) {
-                        shader = new DisplayShader(palette);
+                        shader = new DisplayShader(palette, gridColour, gridOpacity);
                     }
                     shader.draw(canvas, frame, version, display, side, size, mode, spacing);
                     return;
@@ -86,7 +92,7 @@ final class DisplayRenderer {
             readFrame(frame, version);
             Surface surface = direct ? legacySurface : guestSurface;
             if (surface == null || surface.size != size || !surface.mode.equals(mode)) {
-                surface = new Surface(side, size, mode, spacing);
+                surface = new Surface(side, size, mode, spacing, gridColour, gridOpacity);
                 if (direct) {
                     legacySurface = surface;
                 } else {
@@ -111,11 +117,11 @@ final class DisplayRenderer {
         final PixelScaler scaler;
         long generation = Long.MIN_VALUE;
 
-        Surface(int side, int size, String mode, int spacing) {
+        Surface(int side, int size, String mode, int spacing, int gridColour, int gridOpacity) {
             this.size = size;
             this.mode = mode;
             bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-            scaler = new PixelScaler(side, size, mode, spacing);
+            scaler = new PixelScaler(side, size, mode, spacing, gridColour, gridOpacity);
         }
     }
 }

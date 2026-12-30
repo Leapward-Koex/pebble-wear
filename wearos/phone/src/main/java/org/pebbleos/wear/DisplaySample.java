@@ -23,16 +23,24 @@ public final class DisplaySample {
     }
 
     public static int[] render(int panel, String scaling, String colour, int spacing, boolean touchOnly) {
+        return render(panel, scaling, colour, spacing, touchOnly,
+                WatchOptions.DEFAULT_GRID_COLOUR, WatchOptions.DEFAULT_GRID_OPACITY);
+    }
+
+    public static int[] render(int panel, String scaling, String colour, int spacing, boolean touchOnly,
+                               int gridColour, int gridOpacity) {
         if (panel < GUEST || panel > 800 || !WatchOptions.validScaling(scaling)
-                || !WatchOptions.validColour(colour) || !WatchOptions.validSpacing(spacing)) {
+                || !WatchOptions.validColour(colour) || !WatchOptions.validSpacing(spacing)
+                || !WatchOptions.validGridColour(gridColour) || !WatchOptions.validGridOpacity(gridOpacity)) {
             throw new IllegalArgumentException("Invalid sample settings");
         }
+        if (gridOpacity == 0) spacing = 0;
         boolean pinned = "inset".equals(scaling) && !touchOnly;
         boolean smooth = DisplayGeometry.smooth(scaling, pinned);
         int diameter = DisplayGeometry.diameter(panel, scaling, true, pinned);
         int source = DisplayGeometry.sourceSize(true, smooth, spacing);
         int output = Math.max(source, diameter);
-        PixelScaler scaler = new PixelScaler(source, output, scaling, spacing);
+        PixelScaler scaler = new PixelScaler(source, output, scaling, spacing, gridColour, gridOpacity);
         int[] palette = "raw".equals(colour) ? null : PebblePalette.create(colour);
         int[] image = scaler.render(source == GUEST ? EXPANDED : FACE, null, palette);
         if (diameter == panel) {
