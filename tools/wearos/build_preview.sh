@@ -34,10 +34,30 @@ for abi in arm64-v8a armeabi-v7a; do
 done
 unzip -q "$source_apk" assets/guest/{flash.bin,pebbleos.elf,keymaps/en-us,sha256.json} -d "$main"
 
+# These two instrumentation suites also run on a plain JVM in the temporary checkout.
+watch_tests=java/org/pebbleos/wear
+mkdir -p "$project/app/src/test/$watch_tests"
+cp "$project/app/src/androidTest/$watch_tests"/{MotionSamplingTest,MotionTrialTest}.java "$project/app/src/test/$watch_tests/"
+printf "\ndependencies { testImplementation 'junit:junit:4.13.2' }\n" >> "$project/app/build.gradle"
+
 "$project/gradlew" -p "$project" --no-daemon --build-cache --console=plain \
   "-PpebbleVersionName=$version_name" "-PpebbleVersionCode=$version_code" \
   :app:assembleRelease :phone:assembleRelease :app:compileDebugAndroidTestJavaWithJavac \
-  :phone:testDebugUnitTest --rerun
+  :phone:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun
+
+python3 - "$project" <<'PY' | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+from pathlib import Path
+import sys
+from xml.etree import ElementTree
+
+for module, label in (("phone", "Phone"), ("app", "Watch")):
+    results = Path(sys.argv[1]) / module / "build/test-results/testDebugUnitTest"
+    suites = [ElementTree.parse(report).getroot() for report in results.glob("TEST-*.xml")]
+    passed = sum(int(suite.get("tests")) - int(suite.get("skipped", "0")) for suite in suites)
+    if not passed:
+        raise SystemExit(f"No {module} JVM tests ran")
+    print(f"- {label} JVM tests passed = {passed}")
+PY
 
 watch="$project/app/build/outputs/apk/release/app-release-unsigned.apk"
 phone="$project/phone/build/outputs/apk/release/phone-release-unsigned.apk"
