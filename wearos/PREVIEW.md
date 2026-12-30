@@ -1,14 +1,17 @@
 # Pebble Preview builds
 
-[Pebble Preview](../.github/workflows/preview.yml) runs on pushes to
-`battery-optimizations` that change `wearos/`, `tools/wearos/`, the firmware
-patch or the workflow itself. A newer push supersedes a running build.
+[Pebble Preview](../.github/workflows/preview.yml) runs on pushes to any
+branch that change `wearos/`, `tools/wearos/`, the firmware patch or the
+workflow itself. A newer push supersedes a running build on the same branch.
+Signing runs only for branch pushes in `Leapward-Koex/pebble-wear`.
+Tags, pull request events and branch deletions do not produce updates.
 Use **Re-run jobs** on a specific run to repeat it with the same version.
 
 The workflow builds the phone and watch from the same commit in a temporary
 checkout. Preview uses `org.pebbleos.full.preview`, ports 12348 and 12349,
-and version code 33 plus the workflow run number. The upstream release
-workflow stays separate.
+and version code 33 plus the workflow run number. All branches share this
+sequence. To switch branches on a device, install a newer build from the
+target branch. The upstream release workflow stays separate.
 
 ## What runs
 
@@ -42,9 +45,9 @@ fingerprint together.
 
 1. Under **Settings → Environments**, open or create `preview-signing`.
    In **Deployment branches and tags**, select **Selected branches and tags**
-   and add just the branch `battery-optimizations`. Restrict write access to
-   trusted maintainers. Anyone who can change workflows on that branch can
-   change how they use these secrets.
+   and add a branch rule for `**/*` with no tag rules. Restrict write access
+   to trusted maintainers. Anyone who can push workflow changes to a branch
+   in this repository can change how the workflow uses these secrets.
 2. Add two **environment secrets**. Use the existing Preview PKCS#12 file
    encoded as Base64 for `PREVIEW_KEYSTORE_BASE64` and its password for
    `PREVIEW_KEYSTORE_PASSWORD`. Keep the private backup. Avoid committing

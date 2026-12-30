@@ -2,7 +2,7 @@ name: Pebble Preview
 
 on:
   push:
-    branches: [battery-optimizations]
+    branches: ['**']
     paths:
       - '.github/workflows/preview.yml'
       - 'wearos/**'
@@ -19,6 +19,7 @@ concurrency:
 jobs:
   build:
     name: Build and test Preview
+    if: github.event.deleted == false
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -88,7 +89,7 @@ jobs:
   sign:
     name: Sign and bundle Preview
     needs: build
-    if: github.repository == 'Leapward-Koex/pebble-wear' && github.event_name == 'push' && github.ref == 'refs/heads/battery-optimizations'
+    if: github.repository == 'Leapward-Koex/pebble-wear' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
