@@ -38,25 +38,35 @@ class MainActivity : FragmentActivity() {
     private var connection: TextView? = null
     private var message = ""
     private var page = "Overview"
-    private var notificationsParent = "Settings"
-    private val watchSettingsPage get() = page == "Watch" || page == "Notifications"
+    private val navigation = PhoneNavigation()
+    private val watchSettingsPage get() = page in setOf("Display", "Controls", "Battery", "Recovery", "Notifications")
+    private var diagnosticTab = 0
+    private var manualInstall = false
+    private var healthAccess: Set<String>? = null
+    private var checkingAccess: Job? = null
+    private var syncJob: Job? = null
+    private var accessFailed = false
+    private val watchName get() = prefs.getString("watchName", null).orEmpty().ifBlank { "Your watch" }
     private var findingWatch = false
     private var updatingWatch = false
     private val settingsModel by lazy { ViewModelProvider(this)[WatchSettingsModel::class.java] }
     private val watchOptions get() = settingsModel.state.value.options
     private var settingsNotice: TextView? = null
+    private var settingsRefresh: View? = null
+    private var settingsProgress: ProgressBar? = null
     private val watchUpdater by lazy { ViewModelProvider(this)[WatchUpdater::class.java] }
     private lateinit var backupScreen: BackupScreen
     private var updateObserver: Job? = null
     private var updateBanner: TextView? = null
-    private var dashboardTitle: TextView? = null
-    private var dashboardDetail: TextView? = null
+    private var dashboard: PhoneUi.Item? = null
     private var renderedPage = ""
+    private var availability: TextView? = null
     private var scrollPosition = 0
     private val diagnostics by lazy { ViewModelProvider(this)[BatteryDiagnostics::class.java] }
     private var diagnosticObserver: Job? = null
     private var countdown: TextView? = null
     private var progressLabel: TextView? = null
+    private var transferHeading: TextView? = null
     private var progressBar: ProgressBar? = null
     private val pairing by lazy { ViewModelProvider(this)[PairingModel::class.java] }
     private var pairingObserver: Job? = null
@@ -84,10 +94,17 @@ class MainActivity : FragmentActivity() {
     }
     private val permissions = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
         when {
-            granted.isEmpty() -> report("Health access is off. You can grant it whenever you’re ready.")
+            granted.isEmpty() -> report("No additional health access granted. You can review permissions in Health Connect.")
             HealthSync.selectedSource(this) != null -> sync()
             else -> chooseSource(automatic = true)
         }
+    }
+    private val backgroundPermission = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
+        if ("android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND" in granted) {
+            HealthSync.schedule(this)
+            report("Background sync enabled.")
+        } else report("Background sync is off. You can still sync manually.")
+        checkHealthAccess()
     }
     private val saveWatchApk = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
@@ -101,7 +118,7 @@ class MainActivity : FragmentActivity() {
             if (page == "Setup" || page == "Computer") {
                 root.removeCallbacks(updateSetup)
                 root.post(updateSetup)
-            } else if (page == "Overview") {
+            } else if (page == "Overview" || page == "Settings") {
                 if (key == "linked" || key == "pebbleConfirmed") {
                     render()
                 } else {
@@ -166,7 +183,11 @@ class MainActivity : FragmentActivity() {
                     render()
                 }
             }
-            "Overview" -> render()
+            "Health", "HealthData" -> {
+                render()
+                checkHealthAccess()
+            }
+            "Overview", "Settings" -> render()
         }
     }
 
@@ -182,7 +203,12 @@ class MainActivity : FragmentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         backupScreen.saveState(outState)
         outState.putString("page", page)
-        outState.putString("notificationsParent", notificationsParent)
+        outState.putStringArrayList("trail", navigation.saveTrail())
+        outState.putBundle("offsets", Bundle().apply {
+            navigation.saveOffsets().forEach { (route, y) -> putInt(route, y) }
+        })
+        outState.putInt("diagnosticTab", diagnosticTab)
+        outState.putBoolean("manualInstall", manualInstall)
         outState.putInt("scrollPosition", scrollPosition)
         outState.putString("directNode", directRegistrationNode)
         if (!findingWatch && !updatingWatch) {
@@ -198,12 +224,12 @@ class MainActivity : FragmentActivity() {
         watchUpdater.select(prefs.getString("watch", null))
         backupScreen = BackupScreen(this, watchUpdater, settingsModel)
         backupScreen.restoreState(state)
-        page = (state?.getString("page") ?: intent.getStringExtra("page"))
-            ?.takeUnless { it == "Apps" } ?: "Overview"
-        notificationsParent = state?.getString("notificationsParent") ?: "Settings"
-        if (page == "Shizuku") {
-            page = "Setup"
-        }
+        page = PhoneNavigation.destination(state?.getString("page") ?: intent.getStringExtra("page"))
+        val offsets = state?.getBundle("offsets")
+        navigation.restore(page, state?.getStringArrayList("trail"),
+            offsets?.keySet()?.associateWith { offsets.getInt(it) }.orEmpty())
+        diagnosticTab = state?.getInt("diagnosticTab") ?: 0
+        manualInstall = state?.getBoolean("manualInstall") ?: false
         directRegistrationNode = state?.getString("directNode")
         renderedPage = page
         scrollPosition = state?.getInt("scrollPosition") ?: 0
@@ -213,27 +239,18 @@ class MainActivity : FragmentActivity() {
         Ui.insets(this, root)
         render()
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                when (page) {
-                    "Overview" -> finish()
-                    "Computer" -> navigate("Setup")
-                    "Notifications" -> navigate(notificationsParent)
-                    "About", "Watch", "Update", "Diagnostics", "Backups" -> navigate("Settings")
-                    else -> navigate("Overview")
-                }
-            }
+            override fun handleOnBackPressed() = back()
         })
         lifecycleScope.launch {
-            var previous = settingsModel.state.value.options
+            var previous = settingsModel.state.value
             settingsModel.state.collect { settings ->
-                if (watchSettingsPage) {
-                    if (previous != settings.options) {
-                        render()
-                    } else {
-                        showSettingsNotice(settings)
-                    }
+                val changed = previous.options != settings.options
+                when {
+                    page == "Settings" && changed -> render()
+                    watchSettingsPage && (changed || settings.options == null && previous.failed != settings.failed) -> render()
+                    watchSettingsPage -> showSettingsNotice(settings)
                 }
-                previous = settings.options
+                previous = settings
             }
         }
         lifecycleScope.launch {
@@ -260,32 +277,60 @@ class MainActivity : FragmentActivity() {
                 last = state
             }
         }
-        if (watchSettingsPage) {
+        if ((watchSettingsPage || page == "Settings") && prefs.contains("watch")) {
             settingsModel.refresh()
         }
     }
+    private fun back() {
+        if (page == "Overview") finish() else navigate(navigation.parent ?: "Overview")
+    }
+
     private fun render() {
-        if (renderedPage != page) {
-            renderedPage = page
-            scrollPosition = 0
-        }
+        val samePage = renderedPage == page
+        renderedPage = page
+        val focused = if (samePage) root.findFocus()?.tag else null
         root.removeAllViews()
         updateBanner = null
-        dashboardTitle = null
-        dashboardDetail = null
+        availability = null
+        dashboard = null
         status = null
         connection = null
         progressLabel = null
+        transferHeading = null
         progressBar = null
         countdown = null
-        val back = when (page) {
-            "Computer" -> "Setup"
-            "Setup" -> "Overview"
-            "Notifications" -> notificationsParent
-            "Watch", "About", "Update", "Diagnostics", "Backups" -> "Settings"
-            else -> null
+        val topLevel = page in PhoneNavigation.tabs
+        val heading = when (page) {
+            "Health" -> "Health"
+            "HealthData" -> "Data & privacy"
+            "Settings" -> "Settings"
+            "About" -> "About"
+            "Setup" -> "Watch setup"
+            "Computer" -> "Computer setup"
+            "Display" -> "Display"
+            "Controls" -> "Controls & launcher"
+            "Battery" -> "Battery"
+            "Recovery" -> "Permissions & recovery"
+            "Notifications" -> "Notifications"
+            "Update" -> if (prefs.contains("watch")) "Watch update" else "Watch installation"
+            "Backups" -> "Backup & restore"
+            "Diagnostics" -> "Battery diagnostics"
+            else -> appName
         }
-        root.addView(topBar(back))
+        val bar = if (topLevel) topBar(heading) else toolbar(this, heading, ::back)
+        settingsRefresh = null
+        settingsProgress = null
+        if (watchSettingsPage && prefs.contains("watch")) {
+            settingsRefresh = tool(this, R.drawable.ic_refresh, "Refresh watch settings", settingsModel::refresh)
+            settingsProgress = ProgressBar(this).apply {
+                val inset = dp(context, 13)
+                setPadding(inset, inset, inset, inset)
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
+            bar.addView(settingsRefresh)
+            bar.addView(settingsProgress, LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)))
+        }
+        root.addView(bar)
         if (page != "Update" && page != "Overview" && prefs.contains("watch")) {
             updateBanner = title(this, "", 15, FOREST).apply {
                 gravity = Gravity.CENTER
@@ -314,49 +359,38 @@ class MainActivity : FragmentActivity() {
             doOnLayout {
                 scrollTo(0, scrollPosition)
                 scrollPosition = scrollY
-                setOnScrollChangeListener { _, _, vertical, _, _ -> scrollPosition = vertical }
+                setOnScrollChangeListener { _, _, vertical, _, _ -> if (parent === root) scrollPosition = vertical }
             }
         }
-        body = Ui.column(this).apply { setPadding(dp(context, 20), dp(context, 12), dp(context, 20), dp(context, 24)) }
+        val inset = dp(this, maxOf(18, (resources.configuration.screenWidthDp - 560) / 2))
+        body = Ui.column(this).apply { setPadding(inset, dp(context, 6), inset, dp(context, 24)) }
         scroll.addView(body)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        val heading = when (page) {
-            "Health" -> "Health history"
-            "Settings" -> "Settings"
-            "About" -> "About Pebble Full"
-            "Setup" -> "Set up your watch"
-            "Computer" -> "Set up with a computer"
-            "Watch" -> "Watch behavior"
-            "Notifications" -> "Notifications"
-            "Update" -> "Watch update"
-            "Backups" -> "Backup & restore"
-            "Diagnostics" -> "Battery diagnostics"
-            else -> null
-        }
-        if (heading != null) add(body, title(this, heading, 33, INK), 10)
         status = text(this, message, 14, INK).apply {
             setPadding(dp(context, 14), dp(context, 10), dp(context, 14), dp(context, 10))
             background = surface(context, MINT, 14, 0)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             visibility = if (message.isEmpty()) View.GONE else View.VISIBLE
         }
-        add(body, status, 10)
+        root.addView(status, root.indexOfChild(scroll), LinearLayout.LayoutParams(-1, -2))
         when (page) {
             "Setup" -> setupSteps()
             "Computer" -> computerSetup()
             "Health" -> health()
+            "HealthData" -> healthData()
             "Settings" -> settings()
             "Backups" -> backupScreen.show(body)
-            "Watch" -> watchSettings()
+            "Display", "Controls", "Battery", "Recovery" -> watchSettings()
             "Notifications" -> notifications()
             "Update" -> watchUpdate()
             "Diagnostics" -> batteryDiagnostics()
             "About" -> about()
             else -> overview()
         }
-        if (back != null) return
+        if (focused != null) root.findViewWithTag<View>(focused)?.requestFocus()
+        if (!topLevel) return
         root.addView(View(this).apply { setBackgroundColor(getColor(LINE)) }, LinearLayout.LayoutParams(-1, dp(this, 1)))
-        val nav = LinearLayout(this).apply { setPadding(dp(context, 12), dp(context, 4), dp(context, 12), dp(context, 2)) }
+        val nav = LinearLayout(this).apply { setBackgroundColor(getColor(SURFACE)); setPadding(dp(context, 12), dp(context, 4), dp(context, 12), dp(context, 2)) }
         val tabs = listOf(
             Triple("Overview", "Watch", R.drawable.nav_watch),
             Triple("Health", "Health", R.drawable.nav_health),
@@ -368,23 +402,21 @@ class MainActivity : FragmentActivity() {
         root.addView(nav)
     }
 
-    private fun topBar(back: String?) = LinearLayout(this).apply {
+    private fun topBar(heading: String) = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
-        setPaddingRelative(dp(context, 20), dp(context, 5), dp(context, 20), dp(context, 5))
-        minimumHeight = dp(context, 54)
-        if (back == null) {
-            addView(ImageView(context).apply { setImageResource(R.mipmap.ic_launcher) }, LinearLayout.LayoutParams(dp(context, 36), dp(context, 36)))
-        } else {
-            addView(icon(context, R.drawable.arrow_back, FOREST).apply {
-                val inset = dp(context, 10)
-                setPadding(inset, inset, inset, inset)
-                background = tap(context, PAPER, 14, 0)
-                contentDescription = "Back"
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                setOnClickListener { navigate(back) }
-            }, LinearLayout.LayoutParams(dp(context, 44), dp(context, 44)))
+        setPaddingRelative(dp(context, 20), dp(context, 10), dp(context, 12), dp(context, 10))
+        minimumHeight = dp(context, 72)
+        if (page == "Overview") {
+            addView(ImageView(context).apply { setImageResource(R.drawable.brand_pixels) },
+                LinearLayout.LayoutParams(dp(context, 32), dp(context, 32)).apply { marginEnd = dp(context, 10) })
         }
-        addView(title(context, appName, 18, INK), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(context, 10) })
+        addView(title(context, heading, if (page == "Overview") 24 else 31, INK).apply {
+            isAccessibilityHeading = true
+            setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        if (page == "Overview" && prefs.contains("watch")) {
+            addView(tool(context, R.drawable.ic_refresh, "Refresh watch status") { watchUpdater.refresh() })
+        }
     }
 
     private fun action(label: String, primary: Boolean = false, fn: () -> Unit) {
@@ -394,11 +426,26 @@ class MainActivity : FragmentActivity() {
         add(body, PhoneUi.row(this, name, detail, fn?.let { Runnable { it() } }), 8)
     }
     private fun section(label: String) {
-        Ui.gap(body, 12)
-        add(body, title(this, label, 17, INK), 8)
+        Ui.gap(body, 10)
+        add(body, title(this, label, 17, INK).apply { isAccessibilityHeading = true }, 9)
     }
     private fun copy(value: String) { add(body, text(this, value, 16, MUTED), 16) }
-    private fun navigate(next: String) {
+    private fun rows(block: LinearLayout.() -> Unit) {
+        add(body, group(this).apply(block), 8)
+    }
+
+    private fun LinearLayout.entry(icon: Int, name: String, detail: String = "", fn: () -> Unit) {
+        join(this, item(context, icon, name, detail, fn))
+    }
+
+    private fun navigate(next: String, stopTest: Boolean = false) {
+        if (page == "Diagnostics" && next != page && diagnostics.state.value.stage != TestStage.IDLE && !stopTest) {
+            AlertDialog.Builder(this).setTitle("Cancel the running test?")
+                .setMessage("Leaving this page stops the test and discards this run.")
+                .setNegativeButton("Keep testing", null)
+                .setPositiveButton("Cancel test") { _, _ -> navigate(next, stopTest = true) }.show()
+            return
+        }
         if (page == "Diagnostics" && next != page) {
             stopObservingDiagnostics()
             diagnostics.cancel()
@@ -407,21 +454,24 @@ class MainActivity : FragmentActivity() {
             stopObservingPairing()
             pairing.reset()
         }
-        if (next == "Notifications") notificationsParent = if (page == "Watch") "Watch" else "Settings"
+        if (next == "Diagnostics" && navigation.parent != next) diagnosticTab = 0
+        if (next == "Update" && next != page) manualInstall = false
+        scrollPosition = navigation.move(page, next, scrollPosition)
         page = next
         message = ""
         if (next == "Diagnostics" && foreground) {
             observeDiagnostics()
             return
         }
+        if (next == "Health" || next == "HealthData") checkHealthAccess()
         if (next == "Setup" && foreground) {
             observePairing()
         }
-        if ((next == "Update" || next == "Overview") && foreground) {
+        if ((next == "Update" || next == "Overview" || next == "Setup") && foreground) {
             observeUpdate()
         }
         render()
-        if (watchSettingsPage) {
+        if ((watchSettingsPage || page == "Settings") && prefs.contains("watch")) {
             settingsModel.refresh()
         }
     }
@@ -429,61 +479,90 @@ class MainActivity : FragmentActivity() {
     private fun connectionStatus() = if (prefs.getBoolean("relay", false))
         prefs.getString("relayStatus", "Getting your phone ready…") ?: "Getting your phone ready…"
         else "Phone connection is off"
+    private fun watchArt() = ImageView(this).apply {
+        setImageResource(R.drawable.watch_hero)
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
     private fun overview() {
-        val linked = isLinked()
-        val hasWatch = prefs.contains("watch")
-        val watchName = prefs.getString("watchName", null).orEmpty()
-        val hero = panel(this, HERO, 28, 19)
-        val summary = when {
-            linked -> "Pebble app connected"
-            hasWatch && prefs.getBoolean("pebbleConfirmed", false) -> "Pebble app disconnected"
-            hasWatch && prefs.getBoolean("pebbleAdded", false) -> "Waiting for Pebble"
-            else -> "Phone setup"
-        }
-        hero.addView(title(this, summary, 13, LIME))
-
-        val banner = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        val bannerText = Ui.column(this)
-        add(bannerText, title(this, watchName.ifBlank { "Your watch" }, 34, HERO_INK), 4)
-        connection = text(this, when {
-            linked -> "Manage your Pebble from this phone."
-            hasWatch -> connectionStatus()
-            else -> "Connect for apps, notifications and health history."
-        }, 15, HERO_DETAIL)
-        bannerText.addView(connection)
-        banner.addView(bannerText, LinearLayout.LayoutParams(0, -2, 1f))
-        banner.addView(ImageView(this).apply {
-            setImageResource(R.drawable.watch_hero)
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(dp(this, 96), dp(this, 110)).apply { marginStart = dp(this@MainActivity, 8) })
-        add(hero, banner, 12)
-        val label = if (linked) "Open Pebble app" else if (hasWatch) "Continue setup" else "Set up my watch"
-        hero.addView(button(this, label, LIME, ON_LIME, 0) { if (linked) openPebble() else navigate("Setup") })
-        add(body, hero, 12)
-
-        if (hasWatch) {
-            val card = panel(this, SURFACE, 19, 16).apply {
-                background = tap(context, SURFACE, 19, LINE)
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                isFocusable = true
-                setOnClickListener { navigate("Update") }
+        val hero = panel(this, HERO, 26, 0).apply { clipToOutline = true }
+        if (!prefs.contains("watch")) {
+            hero.gravity = Gravity.CENTER
+            hero.addView(watchArt(), LinearLayout.LayoutParams(dp(this, 200), dp(this, 242)))
+            add(body, hero, 22)
+            add(body, title(this, "PebbleOS on your wrist", 29, INK), 8)
+            copy("Open $appName on your paired Wear OS watch. We’ll find it and help you connect the official Pebble app.")
+            action("Find my watch", true) {
+                navigate("Setup")
+                chooseWatch()
             }
-            val labels = Ui.column(this)
-            dashboardTitle = title(this, "", 16, INK)
-            dashboardDetail = text(this, "", 14, MUTED)
-            add(labels, dashboardTitle, 3)
-            add(labels, dashboardDetail, 0)
-            card.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
-            card.addView(icon(this, R.drawable.arrow_next, FOREST),
-                LinearLayout.LayoutParams(dp(this, 18), dp(this, 18)).apply { marginStart = dp(this@MainActivity, 8) })
-            add(body, card, 8)
-            showDashboard(watchUpdater.state.value)
+            rows {
+                entry(R.drawable.ic_update, "Install the watch app", "First time? Save the APK and get instructions.") { navigate("Update") }
+                entry(R.drawable.ic_link, "Pair a Wear OS watch") { openLink("https://support.google.com/wearos/answer/6056630") }
+            }
+            copy("You can also use PebbleOS on the watch without a phone connection.")
+            return
         }
-        row("Health history", "Bring in activity and sleep from Health Connect.") { navigate("Health") }
+        val linked = isLinked()
+        val enabled = prefs.getBoolean("relay", false)
+        val summary = when {
+            linked -> "Pebble linked"
+            !enabled -> "Phone link off"
+            prefs.getBoolean("pebbleConfirmed", false) -> "Pebble offline"
+            prefs.getBoolean("pebbleAdded", false) -> "Waiting for Pebble"
+            else -> "Setup incomplete"
+        }
+        val labels = Ui.column(this).apply {
+            setPaddingRelative(dp(context, 19), dp(context, 22), 0, dp(context, 22))
+        }
+        add(labels, title(this, watchName, 27, HERO_INK).apply {
+            setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
+        }, 14)
+        availability = text(this, "", 14, HERO_DETAIL)
+        add(labels, availability, 5)
+        add(labels, title(this, summary, 14, HERO_INK).apply { dot(linked) }, 0)
+        hero.orientation = LinearLayout.HORIZONTAL
+        hero.gravity = Gravity.CENTER_VERTICAL
+        hero.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+        val artWidth = minOf(145, resources.configuration.screenWidthDp / 3)
+        hero.minimumHeight = dp(this, artWidth * 14 / 10)
+        hero.addView(watchArt(), LinearLayout.LayoutParams(dp(this, artWidth), -1).apply {
+            marginEnd = dp(this@MainActivity, 12)
+        })
+        add(body, hero, 12)
         if (!linked) {
-            row("Use without a phone", "Open Pebble Full on your watch to use PebbleOS on its own.")
+            val next = when {
+                !enabled -> "Set up phone connection"
+                prefs.getBoolean("pebbleConfirmed", false) -> "Reconnect Pebble"
+                else -> "Continue setup"
+            }
+            action(next, true) { navigate("Setup") }
         }
+        section("Quick settings")
+        rows {
+            entry(R.drawable.ic_display, "Display", "Watch face & always-on clock") { navigate("Display") }
+            entry(R.drawable.ic_bell, "Notifications", "Delivery, vibration & test alert") { navigate("Notifications") }
+            entry(R.drawable.ic_touch, "Controls & launcher", "Buttons, gestures & Wear OS apps") { navigate("Controls") }
+        }
+        section("Watch status")
+        rows {
+            dashboard = item(context, R.drawable.ic_update, "Watch update", "Checking…") { navigate("Update") }
+            join(this, dashboard)
+            entry(R.drawable.ic_external, if (pebbleInstalled()) "Open Pebble" else "Get the Pebble app",
+                "Watch faces, apps & timeline", ::openPebble)
+        }
+        showDashboard(watchUpdater.state.value)
+    }
+
+    private fun TextView.dot(connected: Boolean) {
+        val size = dp(context, 8)
+        val dot = surface(context, LIME, 6, 0).apply {
+            if (connected) setColor(0xff77e0ae.toInt())
+            setBounds(0, 0, size, size)
+        }
+        compoundDrawablePadding = dp(context, 8)
+        setCompoundDrawablesRelative(dot, null, null, null)
     }
 
     private fun pairingPlan(progress: PairingProgress) = PairingPlan(
@@ -512,6 +591,7 @@ class MainActivity : FragmentActivity() {
         val progress = pairing.state.value
         val watchName = prefs.getString("watchName", null).orEmpty().ifBlank { "Your Wear OS watch" }
         val plan = pairingPlan(progress)
+        if (displayedPlan?.step != plan.step) scrollPosition = 0
         displayedPlan = plan
         val step = plan.step
         if (step == PairingStep.CONNECTED) {
@@ -531,6 +611,7 @@ class MainActivity : FragmentActivity() {
                 } else {
                     action("Find my watch", true, ::chooseWatch)
                 }
+                row("Install the watch app", "Save the watch APK and see installation instructions.") { navigate("Update") }
                 row("Pair a Wear OS watch", "Get help pairing with Android.") {
                     openLink("https://support.google.com/wearos/answer/6056630")
                 }
@@ -567,32 +648,30 @@ class MainActivity : FragmentActivity() {
                 setupCard(3, heading, detail)
                 action("Open Pebble", true, ::openPebble)
                 if (!updatingWatch) {
-                    if (progress.canConnect && hasPebbleReceiver()) {
-                        row("Retry with Shizuku", "Send another request if the watch is missing from Devices.") {
-                            message = ""
-                            pairing.reset(registeringAgain = true)
-                            pairing.connect()
-                        }
-                        row("Use a computer", "Copy the setup command for this phone.") { navigate("Computer") }
-                    } else {
-                        row("Add watch again", "Use Shizuku or a computer if the entry is missing.") {
-                            message = ""
-                            pairing.reset(registeringAgain = true)
-                        }
+                    row("Watch missing from Devices?", "See ways to add the watch again.") {
+                        message = ""
+                        pairing.reset(registeringAgain = true)
                     }
                 }
             }
             PairingStep.CONNECTED -> {
                 setupCard(3, "Connected to $watchName", "The watch has responded to Pebble. You can stop Shizuku now.")
-                action("Open Pebble", true, ::openPebble)
-                action("Done") { navigate("Overview") }
+                action("Done", true) { navigate("Overview") }
+                action("Open Pebble", false, ::openPebble)
             }
         }
-        section("Connection details")
+        section("Connection")
         val locked = progress.busy || updatingWatch || findingWatch
-        row(watchName, if (locked) { "Selected watch" } else { "Change watch" }, if (locked) { null } else { ::chooseWatch })
-        if (plan.enabled) {
-            connectionPanel()
+        rows {
+            join(this, item(context, R.drawable.ic_watch, watchName, if (locked) "Selected watch" else "Change watch",
+                if (locked) null else Runnable { chooseWatch() }))
+            if (plan.enabled) {
+                connection = text(context, connectionStatus(), 14, MUTED).apply {
+                    setPadding(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 12))
+                    accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                }
+                join(this, connection)
+            }
         }
         if (step == PairingStep.REGISTER || step == PairingStep.FINISH) {
             if (updatingWatch) {
@@ -607,11 +686,24 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun setupCard(number: Int, heading: String, detail: String) {
-        val feature = panel(this, MINT, 23, 18)
-        add(feature, title(this, "Step $number of 3", 13, FOREST), 7)
-        add(feature, title(this, heading, 23, INK), 5)
-        feature.addView(text(this, detail, 15, MUTED))
-        add(body, feature, 16)
+        val track = LinearLayout(this)
+        listOf("Watch", "Phone", "Pebble").forEachIndexed { index, label ->
+            val step = Ui.column(this)
+            val reached = index < number
+            step.addView(View(this).apply { background = surface(context, if (reached) FOREST else LINE, 3, 0) },
+                LinearLayout.LayoutParams(-1, dp(this, 5)))
+            Ui.gap(step, 6)
+            add(step, title(this, label, 13, if (reached) FOREST else MUTED).apply {
+                isSelected = index == number - 1
+                gravity = Gravity.CENTER
+            }, 0)
+            track.addView(step, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (index != 0) marginStart = dp(this@MainActivity, 6)
+            })
+        }
+        add(body, track, 23)
+        add(body, title(this, heading, 28, INK).apply { isAccessibilityHeading = true }, 8)
+        copy(detail)
     }
 
     private fun busy(label: String) {
@@ -648,7 +740,12 @@ class MainActivity : FragmentActivity() {
             ShizukuAccess.ASK -> "Shizuku is running. Allow $appName to send a one-time request to the official Pebble app."
             ShizukuAccess.GRANTED -> "Shizuku is ready and access is granted. Send the request to add this watch to the official Pebble app."
         }
-        setupCard(3, "Add your watch to Pebble", detail)
+        setupCard(3, "Add your watch to Pebble", if (direct != null && !progress.canConnect)
+            "Confirm the request in Pebble. You can also use Shizuku or a computer." else detail)
+        if (direct == null) {
+            copy(if (progress.canConnect) "You can stop Shizuku after linking."
+                else "Shizuku lets $appName send a one-time setup request. You can stop it after linking.")
+        }
         if (progress.busy) {
             busy(progress.task.label)
             action("Cancel") { pairing.reset(progress.registeringAgain) }
@@ -672,6 +769,13 @@ class MainActivity : FragmentActivity() {
             else -> action("Open Shizuku", true) { launchApp(manager) }
         }
         if (!ready) {
+            if (direct != null) {
+                section("Use Shizuku instead")
+                copy(detail)
+                if (manager == null || progress.access == ShizukuAccess.OUTDATED) {
+                    action("Get Shizuku") { openLink("https://shizuku.rikka.app/download/") }
+                } else action("Open Shizuku") { launchApp(manager) }
+            }
             action("Check Shizuku again") {
                 message = ""
                 pairing.connect(checkOnly = true)
@@ -686,98 +790,208 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun computerSetup() {
-        copy("With USB debugging enabled, connect this phone to a computer running ADB. Copy and run the command below, then open Devices in Pebble.")
+        section("1   On this phone")
+        copy("Enable USB debugging in Developer options. Connect to a computer with Android Platform Tools and allow debugging when prompted.")
+        section("2   On your computer")
+        copy("Run this command in a terminal with ADB available.")
         val command = PebbleRegistrationService.computerCommand()
-        add(body, text(this, command, 14, INK).apply { setTextIsSelectable(true) }, 16)
+        add(body, text(this, command, 14, INK).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            background = surface(context, SURFACE, 14, 0)
+            val inset = dp(context, 16)
+            setPadding(inset, inset, inset, inset)
+        }, 16)
         action("Copy setup command", true) {
             getSystemService(android.content.ClipboardManager::class.java)
                 .setPrimaryClip(android.content.ClipData.newPlainText("Pebble setup", command))
             report("Setup command copied.")
         }
+        section("3   Verify in Pebble")
+        copy("In the Pebble app, open Devices and select QEMU 1 or Pebble Wear. Return here to check the link. You can then turn USB debugging off.")
         action("I’ve run the command", false, ::finishRegistration)
         connectionPanel()
+    }
+
+    private fun checkHealthAccess() {
+        checkingAccess?.cancel()
+        if (HealthConnectClient.getSdkStatus(this) != HealthConnectClient.SDK_AVAILABLE) return
+        checkingAccess = lifecycleScope.launch {
+            try {
+                healthAccess = HealthConnectClient.getOrCreate(this@MainActivity).permissionController.getGrantedPermissions()
+                accessFailed = false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                healthAccess = null
+                accessFailed = true
+            }
+            if (page == "Health" || page == "HealthData") render()
+        }
     }
 
     private fun health() {
         val available = HealthConnectClient.getSdkStatus(this) == HealthConnectClient.SDK_AVAILABLE
         val source = HealthSync.selectedSource(this)
-        copy("Show the steps, sleep, and workouts your health app has already recorded.")
-        if (!available) {
-            row("Health Connect is needed", "Install or update Health Connect to import history.")
-            action("Get Health Connect", true) { openLink("https://play.google.com/store/apps/details?id=com.google.android.apps.healthdata") }
-        } else if (source == null) {
-            copy("Choose one source when several apps have recorded the same activity.")
-            action("Set up health history", true, ::grantHealth)
-        } else {
-            row("Health data source", providerName(source)) { chooseSource() }
-            action("Sync history now", true, ::sync)
-            row("Manage health access", "Choose which measurements Pebble can read.", ::grantHealth)
+        val granted = healthAccess.orEmpty().intersect(HealthSync.permissions)
+        val background = "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND" in healthAccess.orEmpty()
+        val card = panel(this, SURFACE, 22, 20)
+        val label = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        label.addView(icon(this, R.drawable.ic_heart, FOREST), LinearLayout.LayoutParams(dp(this, 24), dp(this, 24)))
+        label.addView(title(this, "Health Connect", 15, FOREST), LinearLayout.LayoutParams(-2, -2).apply {
+            marginStart = dp(this@MainActivity, 9)
+        })
+        add(card, label, 16)
+        add(card, title(this, source?.let(::providerName) ?: "Bring your history to Pebble", 25, INK), 6)
+        val detail = when {
+            !available -> "Install or update Health Connect on this phone to import your activity."
+            accessFailed -> "We couldn’t check your Health Connect permissions."
+            healthAccess == null -> "Checking access…"
+            source == null -> "Import up to 30 days of activity, heart rate and sleep. Pick one source to avoid duplicates."
+            granted.isEmpty() -> "Access is off. Allow the measurements you’d like to share."
+            else -> "Last 30 days · ${granted.size} of ${HealthSync.permissions.size} permissions granted"
         }
-        if (available && source != null) {
-            section("Sync settings")
-            row("Allow background sync", "Import history without opening the phone app.", ::backgroundHealth)
+        add(card, text(this, detail, 15, MUTED), 16)
+        fun primary(label: String, action: () -> Unit) = add(card, button(this, label, FOREST, ON_PRIMARY, 0, action), 0)
+        when {
+            !available -> primary("Get Health Connect") { openLink("https://play.google.com/store/apps/details?id=com.google.android.apps.healthdata") }
+            accessFailed -> primary("Check access again", ::checkHealthAccess)
+            healthAccess == null -> Unit
+            granted.isEmpty() -> primary("Allow health access", ::grantHealth)
+            source == null -> primary("Choose a source") { chooseSource() }
+            else -> primary("Sync history now", ::sync)
         }
-        section("Permissions & privacy")
-        if (prefs.contains("watch")) {
-            row("On-watch measurements", "Review activity and heart-rate permissions on the watch.", ::reviewWatchPermissions)
-        }
-        row("How health data is used", "See what the app reads and where it goes.") {
-            startActivity(Intent(this, HealthRationaleActivity::class.java))
-        }
-        row("Pebble’s Health Connect export", "If you use this virtual watch only, keep export off in the official Pebble app.", ::openPebble)
-        if (prefs.contains("watch")) {
-            row("Clear watch health cache", "Remove measurements stored by Pebble Full on this watch.") {
-                confirmWatchAction("Clear watch health cache?", "This clears measurements stored by Pebble Full on the watch. Your health provider keeps its original records.", "clearHealth", "Watch health cache cleared.")
+        add(body, card, 8)
+        if (available && source != null && granted.isNotEmpty()) {
+            section("Sync")
+            rows {
+                entry(R.drawable.ic_apps, "Data source", providerName(source)) { chooseSource() }
+                entry(R.drawable.ic_refresh, "Background sync", if (background) "Allowed · About every 6 hours" else "Off · Tap to allow") {
+                    if (background) openHealthSettings() else backgroundHealth()
+                }
             }
         }
-        if (source != null) {
-            row("Clear imported history", "Remove the history shared from this phone.") {
-                AlertDialog.Builder(this).setTitle("Clear imported history?")
-                    .setMessage("Your health provider keeps its original records.")
-                    .setNegativeButton("Keep", null)
-                    .setPositiveButton("Clear") { _, _ ->
-                        lifecycleScope.launch {
-                            try { HealthSync.clear(this@MainActivity); report("Imported history cleared.") }
-                            catch (error: Exception) { report(error.message) }
-                        }
-                    }.show()
-            }
-        }
-    }
-    private fun settings() {
-        val watchName = prefs.getString("watchName", null)
-        row(if (watchName == null) "Set up a watch" else "Selected watch", watchName ?: "Connect your Wear OS watch to this phone.") {
-            if (watchName == null) navigate("Setup") else chooseWatch()
-        }
-        if (prefs.contains("watch")) {
-            val relay = prefs.getBoolean("relay", false)
-            add(body, toggle(this, "Phone connection", if (relay) "On" else "Off", relay) { setPhoneConnection(!relay) }, 8)
-        }
-        notificationsRow()
-        row("Watch behavior", "Touch controls, app launcher, display appearance and background activity.") { navigate("Watch") }
-        row("Watch update", "Check the installed version and send an update from this phone.") { navigate("Update") }
-        row("Backup & restore", "Save Pebble data locally, export to Drive or restore a backup.") {
+        section("Access")
+        rows {
             if (prefs.contains("watch")) {
-                navigate("Backups")
-            } else {
-                navigate("Setup")
+                entry(R.drawable.ic_watch, "Watch measurements", "Review access on $watchName", ::reviewWatchPermissions)
+            }
+            entry(R.drawable.ic_shield, "Data & privacy", "Permissions, storage & clearing history") { navigate("HealthData") }
+        }
+    }
+
+    private fun openHealthSettings() {
+        launchApp(Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS))
+    }
+
+    private fun healthData() {
+        val source = HealthSync.selectedSource(this)
+        val available = HealthConnectClient.getSdkStatus(this) == HealthConnectClient.SDK_AVAILABLE
+        rows {
+            entry(R.drawable.ic_info, "How your data is used", "What’s read and where it goes") {
+                startActivity(Intent(context, HealthRationaleActivity::class.java))
+            }
+            if (available) {
+                if (!healthAccess.orEmpty().containsAll(HealthSync.permissions)) {
+                    entry(R.drawable.ic_heart, "Choose measurements", "Allow additional data types", ::grantHealth)
+                }
+                entry(R.drawable.ic_shield, "Health Connect settings", "Review or revoke access", ::openHealthSettings)
+            }
+            entry(R.drawable.ic_external, "Pebble export", "Keep export off in Pebble if this is your only watch.", ::openPebble)
+        }
+        if (prefs.contains("watch") || source != null) {
+            section("Clear data")
+            copy("Your original records stay in the health app.")
+            rows {
+                if (prefs.contains("watch")) {
+                    entry(R.drawable.ic_watch, "Clear watch measurements", watchName) {
+                        confirmWatchAction("Clear measurements on $watchName?", "This removes the health cache stored by $appName on the watch.",
+                            "clearHealth", "Watch health cache cleared.")
+                    }
+                }
+                if (source != null) {
+                    entry(R.drawable.ic_phone, "Clear imported history", "From ${providerName(source)}") {
+                        AlertDialog.Builder(context).setTitle("Clear imported history?")
+                            .setMessage("This removes the shared copy. Your next manual or background sync can import it again.")
+                            .setNegativeButton("Keep", null)
+                            .setPositiveButton("Clear") { _, _ ->
+                                lifecycleScope.launch {
+                                    try {
+                                        HealthSync.clear(this@MainActivity)
+                                        report("Removal queued for your watch.")
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (error: Exception) { report(error.message) }
+                                }
+                            }.show()
+                    }
+                }
             }
         }
-        row("Battery diagnostics", "Review battery use, compare motion settings or run a timed test.") { navigate("Diagnostics") }
-        section("Help")
-        if (watchName != null) {
-            row("Pebble connection setup", "Check or repair the link to the official Pebble app.") { navigate("Setup") }
-        }
-        if (prefs.getBoolean("pebbleAdded", false)) {
-            row("Name in Pebble", "In Devices, use Rename in the watch’s menu.", ::openPebble)
-        }
-        row("About Pebble Full", "Version and compatibility.") { navigate("About") }
     }
+
+    private fun settings() {
+        val selected = prefs.contains("watch")
+        val options = watchOptions
+        val relay = prefs.getBoolean("relay", false)
+        rows {
+            if (!selected) {
+                entry(R.drawable.ic_watch, "Set up a watch", "Find a paired Wear OS watch") { navigate("Setup") }
+            } else {
+                entry(R.drawable.ic_watch, watchName, "Switch watch", ::chooseWatch)
+                join(this, toggle(context, "Phone connection", if (relay) "Link this phone to the watch" else "Using PebbleOS on its own", relay) {
+                    if (!relay) navigate("Setup")
+                    setPhoneConnection(!relay)
+                })
+                entry(R.drawable.ic_link, "Pebble app", if (isLinked()) "Connected" else "Set up or repair link") { navigate("Setup") }
+            }
+        }
+        if (selected) {
+            section("Your watch")
+            rows {
+                entry(R.drawable.ic_display, "Display", when (options?.getString(WatchOptions.AOD_MODE)) {
+                    WatchOptions.AOD_MINIMAL -> "Always-on · Minimal clock"
+                    WatchOptions.AOD_PEBBLE -> "Always-on · Dimmed face"
+                    WatchOptions.AOD_OFF -> "Always-on · Blank"
+                    else -> "Appearance & always-on"
+                }) { navigate("Display") }
+                entry(R.drawable.ic_bell, "Notifications", when (options?.getString(AlertOptions.MODE)) {
+                    AlertOptions.PEBBLE -> "PebbleOS"
+                    AlertOptions.WEAR -> "Wear OS"
+                    AlertOptions.HYBRID -> "Hybrid"
+                    else -> "Delivery & test alert"
+                }) { navigate("Notifications") }
+                entry(R.drawable.ic_touch, "Controls & launcher", when {
+                    options?.containsKey(WatchOptions.TOUCH_ONLY) != true -> "Gestures & apps"
+                    options.getBoolean(WatchOptions.TOUCH_ONLY) -> "Touch only"
+                    else -> "Virtual buttons"
+                }) { navigate("Controls") }
+                entry(R.drawable.ic_battery, "Battery", "Performance & background apps") { navigate("Battery") }
+                entry(R.drawable.ic_shield, "Permissions & recovery") { navigate("Recovery") }
+            }
+        }
+        section("Maintenance")
+        rows {
+            entry(R.drawable.ic_update, if (selected) "Watch update" else "Install the watch app") { navigate("Update") }
+            if (selected) {
+                entry(R.drawable.ic_backup, "Backup & restore") { navigate("Backups") }
+                entry(R.drawable.ic_activity, "Battery diagnostics") { navigate("Diagnostics") }
+            }
+            entry(R.drawable.ic_info, "About & help", "${BuildConfig.VERSION_NAME}") { navigate("About") }
+        }
+    }
+
     private fun observeDiagnostics() {
         stopObservingDiagnostics()
         diagnostics.select(prefs.getString("watch", null))
         diagnosticObserver = lifecycleScope.launch {
+            var prior = diagnostics.state.value
             diagnostics.state.collect { state ->
+                if (prior.stage != TestStage.IDLE && state.stage == TestStage.IDLE && prior.history != state.history) {
+                    diagnosticTab = 2
+                    scrollPosition = 0
+                }
+                prior = state
                 if (state.stage == TestStage.RECORDING && countdown != null) {
                     showRemainingTime(state)
                 } else {
@@ -862,7 +1076,30 @@ class MainActivity : FragmentActivity() {
             }
         }
         val history = state.history.primary?.let { DiagnosticHistoryView(body, state.history, diagnostics) }
-        history?.summary()
+        modes(listOf("Usage", "Tests", "Results"), diagnosticTab) {
+            diagnosticTab = it
+            scrollPosition = 0
+            message = ""
+            render()
+        }
+        when (diagnosticTab) {
+            0 -> {
+                PassiveUsageView(body, diagnostics).show(state.usage)
+                if (state.usage.error.isNotBlank()) row("Watch update", "Check the installed version") { navigate("Update") }
+                return
+            }
+            2 -> {
+                if (history == null) {
+                    section("No saved tests")
+                    copy("Run a motion or timed test to see emulator CPU use here.")
+                    action("Choose a test", true) { diagnosticTab = 1; render() }
+                } else {
+                    history.summary()
+                    history.details()
+                }
+                return
+            }
+        }
         val motion = panel(this, MINT, 23, 18)
         add(motion, title(this, "Motion test · 3 × ${DiagnosticWire.PHASE_MS / 1000} s", 19, INK), 8)
         add(motion, text(this, "Leave the same Pebble watchface open and keep your wrist raised. The test asks the watch to stay awake.", 15, INK), 10)
@@ -874,11 +1111,8 @@ class MainActivity : FragmentActivity() {
             diagnostics.startMotion()
         }, 0)
         add(body, motion, 14)
-        PassiveUsageView(body, diagnostics).show(state.usage)
-        section("Single timed test")
-        if (history == null) {
-            copy("Test a still watchface or scroll through menus to measure emulator activity.")
-        }
+        section("Timed test")
+        copy("Measure emulator CPU use while the watch face is still or while scrolling through menus.")
         val durations = BatteryDiagnostics.durations
         row("Test duration", "${state.seconds} seconds") {
             AlertDialog.Builder(this).setTitle("Test duration")
@@ -892,21 +1126,23 @@ class MainActivity : FragmentActivity() {
             scrollPosition = 0
             diagnostics.start()
         }
-        if (history == null) {
-            copy("This measures CPU work and emulator activity. Battery percentage changes too slowly to estimate runtime from a short test.")
-            return
-        }
-        history.details()
-        copy("QEMU measures Android CPU time. PebbleOS measures time running or waiting inside the emulator. Repeated or skipped refreshes can produce fewer visible frames.")
     }
 
     private fun showDashboard(state: WatchUpdateState) {
-        dashboardTitle?.text = state.summary
-        dashboardDetail?.text = when {
-            state.checking && state.installed == null -> "Reading the watch build and emulator status."
-            state.options == null -> "Check the Wear OS connection and installed version."
-            state.runtime.isNotBlank() -> "Wear OS connected · Emulator ${state.runtime.lowercase()}"
-            else -> "Wear OS connected · Emulator status unavailable"
+        availability?.apply {
+            text = when {
+                state.options != null -> "Wear OS online"
+                state.checking -> "Checking Wear OS…"
+                else -> "Wear OS offline"
+            }
+            dot(state.options != null)
+        }
+        dashboard?.heading?.text = state.summary
+        dashboard?.subtitle?.text = when {
+            state.checking && state.installed == null -> "Reading installed version…"
+            state.options == null -> "Check the connection and try again"
+            state.runtime.isNotBlank() -> "Emulator ${state.runtime.lowercase()}"
+            else -> "Emulator status unavailable"
         }
     }
 
@@ -958,58 +1194,82 @@ class MainActivity : FragmentActivity() {
 
     private fun showUpdateProgress(percent: Int) {
         progressBar?.progress = percent
-        progressLabel?.text = if (watchUpdater.state.value.backingUp) {
-            "Backing up watch · $percent%"
-        } else if (percent == 100) {
-            "Sent 100% · Waiting for the watch to verify the update…"
-        } else {
-            "Sending update · $percent%"
-        }
+        transferHeading?.text = transferStage(watchUpdater.state.value)
+        progressLabel?.text = "$percent% complete"
+    }
+
+    private fun transferStage(state: WatchUpdateState) = when {
+        state.backingUp -> "Saving backup"
+        state.progress == 100 -> "Verifying update"
+        else -> "Sending update"
     }
 
     private fun watchApkExport(state: WatchUpdateState) {
         if (!state.bundled) {
             return
         }
-        section("Manual installation")
-        copy("For the first install, save watch build ${state.bundledVersion} to your phone and send it with a Wear OS sideloading app. Future updates can be sent here.")
+        val first = !prefs.contains("watch")
+        if (first) {
+            add(body, title(this, "Install on your watch", 26, INK), 10)
+            copy("Save the included watch app to this phone. You only need to install it manually once.")
+        } else {
+            copy("Save build ${state.bundledVersion} to this phone and send the file with a Wear OS sideloading app.")
+        }
         if (state.saving) {
             busy("Saving watch APK…")
             return
         }
-        action("Save included watch APK") {
+        action("Save watch APK · Build ${state.bundledVersion}", first) {
             try {
                 saveWatchApk.launch("Pebble-Watch-${state.bundledVersion}.apk")
             } catch (_: android.content.ActivityNotFoundException) {
                 report("No file picker available. Enable the Files app and try again.")
             }
         }
-        if (state.saveNotice.isNotEmpty()) {
-            copy(state.saveNotice)
+        if (state.saveNotice.isNotEmpty()) copy(state.saveNotice)
+        if (first) {
+            section("After saving")
+            rows {
+                join(this, PhoneUi.row(context, "1   Send the APK", "Use a Wear OS sideloading app on this phone to install the file on your paired watch.", null))
+                join(this, PhoneUi.row(context, "2   Open $appName", "Start the app on your watch and keep it nearby.", null))
+            }
         }
     }
 
     private fun watchUpdate() {
         val state = watchUpdater.state.value
         if (!prefs.contains("watch")) {
-            copy("Select a watch to check for updates. The Pebble phone connection can stay off.")
-            action("Find my watch", true, ::chooseWatch)
-            watchApkExport(state)
+            if (state.checking) busy("Checking the included watch app…")
+            else if (state.bundled) watchApkExport(state)
+            else copy("This phone build has no watch APK. Install the matching watch app separately.")
+            action("Find my watch", !state.bundled) { navigate("Setup"); chooseWatch() }
             return
         }
-        val watchName = prefs.getString("watchName", null).orEmpty().ifBlank { "Your watch" }
         val installed = state.installed
-        val version = when {
-            installed == null -> "Version unavailable"
+        val card = panel(this, HERO, 22, 20)
+        add(card, title(this, watchName, 15, LIME), 6)
+        val heading = when {
+            state.progress != null -> transferStage(state)
+            state.awaitingApproval -> "Approve on watch"
+            state.checking -> "Checking for updates"
+            installed == null -> "Watch unavailable"
             installed <= 0 -> "Version unknown"
-            state.versionName.isBlank() -> "Build $installed"
-            else -> "${state.versionName} (build $installed)"
+            state.interrupted -> "Transfer interrupted"
+            state.canSend -> "Update available"
+            !state.bundled -> "Watch version"
+            installed > state.bundledVersion -> "Newer version installed"
+            else -> "Up to date"
         }
-        row(watchName, version)
-        if (state.bundled) {
-            row("Included watch app", "Build ${state.bundledVersion}")
+        transferHeading = title(this, heading, 26, HERO_INK)
+        add(card, transferHeading, 6)
+        val build = when {
+            installed == null || installed <= 0 -> if (state.bundled) "Included build ${state.bundledVersion}" else "No included APK"
+            installed < state.bundledVersion -> "Installed $installed   →   Included ${state.bundledVersion}"
+            else -> listOf(state.versionName, "Build $installed").filter { it.isNotBlank() }.joinToString(" · ")
         }
-        if (state.notice.isNotBlank()) {
+        add(card, text(this, build, 15, HERO_DETAIL), 0)
+        add(body, card, 16)
+        if (state.notice.isNotBlank() && (!state.awaitingApproval || state.options == null)) {
             report(state.notice)
         } else {
             message = ""
@@ -1022,25 +1282,19 @@ class MainActivity : FragmentActivity() {
                 add(body, progressLabel, 6)
                 add(body, progressBar, 12)
                 showUpdateProgress(state.progress)
-                copy("Keep both devices nearby. You can use other pages in the app while this transfers. If interrupted, tap Update watch to resume.")
+                copy("Keep both devices nearby. You can use other pages while the update transfers.")
                 action("Cancel transfer", false, watchUpdater::cancel)
                 return
             }
-            state.checking -> {
-                copy("Checking your watch…")
-                watchApkExport(state)
-                return
-            }
-            installed == null -> copy("The watch needs to be connected to this phone through Wear OS.")
-            installed <= 0 -> copy("This watch app predates phone updates. Sideload the latest Pebble Full watch APK once, then refresh here. Future updates can be sent from this phone.")
-            !state.bundled -> copy("This phone app doesn’t include a watch update.")
-            installed == state.bundledVersion -> copy("Your watch is up to date. It confirmed the installed version.")
-            installed > state.bundledVersion -> copy("Your watch already has a newer version of Pebble Full.")
+            state.checking -> return
             state.awaitingApproval -> {
-                section("Waiting for approval")
-                copy("Open Pebble Full on your watch and approve the installation. Once it finishes, refresh to confirm the installed version.")
+                copy("Open $appName on your watch to approve the installation. We’ll check the installed version automatically for up to two minutes.")
                 action("Show on watch", true) { watchUpdater.refresh(review = true) }
             }
+            installed == null -> Unit
+            installed <= 0 -> copy("Install the latest watch APK manually once. Future updates can be sent here.")
+            !state.bundled -> copy("This phone build doesn’t include a watch update.")
+            installed >= state.bundledVersion -> Unit
             state.canSend -> {
                 copy("Send the update from this phone, then approve installation on your watch. Open Pebble Full on the watch if the prompt doesn’t appear.")
                 if (state.options?.getInt(BackupWire.SCHEMA) != BackupWire.VERSION) {
@@ -1048,7 +1302,7 @@ class MainActivity : FragmentActivity() {
                 } else if (watchUpdater.backups.state.value.automatic) {
                     copy("A verified backup will be saved on this phone before the update is sent.")
                 }
-                action("Update watch", true) {
+                action(if (state.interrupted) "Resume update" else "Update watch", true) {
                     if (settingsModel.state.value.unsent) {
                         report("Finish saving watch settings before updating.")
                     } else {
@@ -1058,12 +1312,11 @@ class MainActivity : FragmentActivity() {
             }
             else -> copy("This phone app doesn’t include a watch update. Install a version that includes the watch APK.")
         }
-        action("Refresh") { watchUpdater.refresh() }
-        watchApkExport(state)
-    }
-
-    private fun notificationsRow() {
-        row("Notifications", "PebbleOS alerts, wrist raise, vibration and Wear OS mirroring.") { navigate("Notifications") }
+        action("Check again", !state.canSend && !state.awaitingApproval) { watchUpdater.refresh() }
+        if (state.bundled) {
+            if (manualInstall || (installed != null && installed <= 0)) watchApkExport(state)
+            else row("Manual installation", "Save the watch APK to your phone") { manualInstall = true; render() }
+        }
     }
 
     private fun notifications() {
@@ -1075,7 +1328,7 @@ class MainActivity : FragmentActivity() {
                 action("Find my watch", true) { navigate("Setup") }
             }
             watchUpdater.backups.state.value.restoring -> copy("Notification settings will refresh after the restore.")
-            options == null -> copy("Your notification settings will appear once the watch connects.")
+            options == null -> settingsUnavailable()
             !options.containsKey(AlertOptions.MODE) -> {
                 copy("Update Pebble Full on your watch to choose how PebbleOS handles notifications.")
                 action("Watch update", true) { navigate("Update") }
@@ -1091,23 +1344,16 @@ class MainActivity : FragmentActivity() {
                 }.show(settingsModel.demoState.value) {
                     if (ready()) settingsModel.sendDemo(node)
                 }
+                return
             }
         }
-        section("Phone setup")
-        if (packageManager.getLaunchIntentForPackage(GalaxySetupActivity.WEARABLE) != null) {
-            row("Galaxy Watch7 mirroring", "Check or change app switches in Galaxy Wearable with Shizuku.") {
-                startActivity(Intent(this, GalaxySetupActivity::class.java))
-            }
-        }
-        row("Pebble app", "Manage which apps forward alerts to PebbleOS.", ::openPebble)
-        val companions = listOf(
-            "Galaxy Wearable" to "com.samsung.android.app.watchmanager",
-            "Google Pixel Watch" to "com.google.android.apps.wear.companion"
-        )
-        for ((name, app) in companions) {
-            val launch = packageManager.getLaunchIntentForPackage(app) ?: continue
-            row(name, "Open Notifications to manage app mirroring.") { launchApp(launch) }
-        }
+        NotificationScreen.phoneSetup(body, node != null, ::openPebble)
+    }
+
+    private fun settingsUnavailable() {
+        if (settingsModel.state.value.failed) {
+            copy("Open $appName on $watchName and keep it nearby.")
+        } else copy("Reading settings from $watchName…")
     }
 
     private fun watchSettings() {
@@ -1122,50 +1368,107 @@ class MainActivity : FragmentActivity() {
             return
         }
         if (options == null) {
-            copy("Your watch settings will appear here once connected.")
+            settingsUnavailable()
             return
         }
-        notificationsRow()
+        when (page) {
+            "Display" -> {
+                appearanceSettings(options)
+                alwaysOnSettings(options)
+            }
+            "Controls" -> controls(options)
+            "Battery" -> battery(options)
+            "Recovery" -> recovery()
+        }
+    }
+
+    private fun modes(labels: List<String>, selected: Int, glyphs: List<Int> = emptyList(), pick: (Int) -> Unit) {
+        val compact = resources.configuration.run { screenWidthDp / fontScale < 335 }
+        val options = panel(this, SURFACE, 18, 5).apply {
+            orientation = if (compact) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            isBaselineAligned = false
+        }
+        labels.forEachIndexed { index, label ->
+            val active = index == selected
+            val tint = if (active) FOREST else MUTED
+            val choice = title(this, label, 14, tint).apply {
+                tag = "choice:$label"
+                isSelected = active
+                gravity = Gravity.CENTER
+                minimumHeight = dp(context, 48)
+                val pad = dp(context, 8)
+                setPadding(pad, pad, pad, pad)
+                background = tap(context, if (active) MINT else SURFACE, 14, 0)
+                if (glyphs.isNotEmpty()) {
+                    val glyph = context.getDrawable(glyphs[index])!!.mutate().apply { setTint(getColor(tint)) }
+                    compoundDrawablePadding = dp(context, 6)
+                    if (compact) setCompoundDrawablesRelativeWithIntrinsicBounds(glyph, null, null, null)
+                    else setCompoundDrawablesRelativeWithIntrinsicBounds(null, glyph, null, null)
+                }
+                isFocusable = true
+                setOnClickListener { if (!active) pick(index) }
+                accessibilityDelegate = object : View.AccessibilityDelegate() {
+                    override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                        super.onInitializeAccessibilityNodeInfo(host, info)
+                        info.className = RadioButton::class.java.name
+                        info.isCheckable = true
+                        info.isChecked = active
+                    }
+                }
+            }
+            options.addView(choice, if (compact) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(0, -1, 1f))
+        }
+        add(body, options, 12)
+    }
+
+    private fun controls(options: DataMap) {
         section("Input")
         if (options.containsKey(WatchOptions.TOUCH_ONLY)) {
-            val touchOnly = options.getBoolean(WatchOptions.TOUCH_ONLY, WatchOptions.DEFAULT_TOUCH_ONLY)
-            add(body, toggle(this, "Touch only", "Send taps and swipes across the whole face to Pebble. Disable virtual buttons and rotary scrolling.", touchOnly) {
-                editSetting(WatchOptions.TOUCH_ONLY) {
-                    putBoolean(WatchOptions.TOUCH_ONLY, !touchOnly)
-                }
-            }, 8)
-            if (touchOnly) {
-                copy("Briefly hold the centre of the face to open the Pebble menu. You’ll feel a tick if touch vibration is enabled. Turn Touch only off for older apps that need buttons.")
+            val touch = options.getBoolean(WatchOptions.TOUCH_ONLY, WatchOptions.DEFAULT_TOUCH_ONLY)
+            modes(listOf("Virtual buttons", "Touch only"), if (touch) 1 else 0,
+                listOf(R.drawable.ic_watch, R.drawable.ic_touch)) { choice ->
+                editSetting(WatchOptions.TOUCH_ONLY) { putBoolean(WatchOptions.TOUCH_ONLY, choice == 1) }
+            }
+            if (!touch) {
+                copy("Tap the bottom of the face to show buttons. Swipe up from the bottom for Wear OS apps.")
+            } else {
+                copy("Buttons and rotary scrolling are off. Hold the centre to open the Pebble menu.")
                 if (options.containsKey(WatchOptions.GESTURE_UP)) {
-                    gesturePicker(options, "Two-finger swipe up", WatchOptions.GESTURE_UP, WatchOptions.DEFAULT_GESTURE_UP)
-                    gesturePicker(options, "Two-finger swipe down", WatchOptions.GESTURE_DOWN, WatchOptions.DEFAULT_GESTURE_DOWN)
-                    copy("Pebble shortcuts work on a recognised watch face. Hold Back uses your Pebble Quick Launch setting, usually Quiet Time. Choose Wear OS apps for access to the launcher and quick controls from any screen.")
+                    section("Two-finger gestures")
+                    rows {
+                        gesturePicker(this, options, "Swipe up", WatchOptions.GESTURE_UP, WatchOptions.DEFAULT_GESTURE_UP)
+                        gesturePicker(this, options, "Swipe down", WatchOptions.GESTURE_DOWN, WatchOptions.DEFAULT_GESTURE_DOWN)
+                    }
+                    val up = options.getString(WatchOptions.GESTURE_UP, WatchOptions.DEFAULT_GESTURE_UP)
+                    val down = options.getString(WatchOptions.GESTURE_DOWN, WatchOptions.DEFAULT_GESTURE_DOWN)
+                    if (up != "apps" && down != "apps") {
+                        copy("Neither swipe opens the Wear OS launcher or its quick controls.")
+                        action("Use swipe up for Wear OS apps") {
+                            editSetting(WatchOptions.GESTURE_UP) { putString(WatchOptions.GESTURE_UP, "apps") }
+                        }
+                    } else copy("The launcher opens from any screen. Pebble shortcuts work on recognised watch faces.")
                 } else {
                     copy("Swipe up with two fingers for Wear OS apps. Update your watch to customise both swipes.")
                 }
             }
-        } else {
-            copy("Update Pebble Full on the watch to enable Touch only.")
-        }
+        } else row("Touch only", "Update your watch to use touch controls.") { navigate("Update") }
         launcherSettings(options)
-        appearanceSettings(options)
-        section("Battery & performance")
-        val labels = arrayOf("Battery saver · up to 10 fps", "Balanced · up to 30 fps", "Smooth · up to 36 fps")
-        val modes = arrayOf("saver", "balanced", "smooth")
-        val index = modes.indexOf(options.getString(WatchOptions.DISPLAY, WatchOptions.DEFAULT_DISPLAY)).coerceAtLeast(0)
-        row("Display smoothness", labels[index]) {
-            AlertDialog.Builder(this).setTitle("Display smoothness")
-                .setSingleChoiceItems(labels, index) { dialog, checked ->
-                    dialog.dismiss()
-                    editSetting(WatchOptions.DISPLAY) {
-                        putString(WatchOptions.DISPLAY, modes[checked])
-                    }
-                }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun battery(options: DataMap) {
+        section("Performance")
+        val labels = listOf("Battery saver", "Balanced", "Smooth")
+        val rates = listOf(10, 30, 36)
+        val levels = arrayOf("saver", "balanced", "smooth")
+        val index = levels.indexOf(options.getString(WatchOptions.DISPLAY, WatchOptions.DEFAULT_DISPLAY)).coerceAtLeast(0)
+        modes(labels, index) { choice ->
+            editSetting(WatchOptions.DISPLAY) { putString(WatchOptions.DISPLAY, levels[choice]) }
         }
+        copy("Up to ${rates[index]} frames per second. Lower rates use less power.")
         if (options.containsKey(WatchOptions.ADAPTIVE_MOTION)) {
             val adaptiveMotion = options.getBoolean(WatchOptions.ADAPTIVE_MOTION, WatchOptions.DEFAULT_ADAPTIVE_MOTION)
             val detail = if (adaptiveMotion) {
-                "Send fewer motion readings when apps only need gestures. Turn off if an app or watchface misses movement."
+                "Send fewer readings for gestures. Turn off if an app misses motion."
             } else {
                 "Sending every motion reading for compatibility. Turn on to save battery."
             }
@@ -1177,8 +1480,9 @@ class MainActivity : FragmentActivity() {
         } else {
             row("Adaptive motion", "Update the watch app to use this battery setting.") { navigate("Update") }
         }
+        section("When the screen is off")
         val keepRunning = options.getBoolean(WatchOptions.KEEP_RUNNING)
-        add(body, toggle(this, "Keep apps running with screen off", if (keepRunning) "Timers stay active and use more battery." else "Pebble returns to its watch face and sleeps when idle.", keepRunning) {
+        add(body, toggle(this, "Keep all apps running", if (keepRunning) "Timers stay active and use more battery." else "Pebble returns to its watch face and sleeps when idle.", keepRunning) {
             editSetting(WatchOptions.KEEP_RUNNING) {
                 putBoolean(WatchOptions.KEEP_RUNNING, !keepRunning)
             }
@@ -1187,27 +1491,48 @@ class MainActivity : FragmentActivity() {
             val selected = options.getStringArrayList(WatchOptions.RUNNING_APPS).orEmpty().sorted()
             val recent = options.getString(WatchOptions.ACTIVE_APP, "")
             val detail = when {
-                keepRunning -> "All apps currently stay awake. Switch off the option above to use this list."
-                selected.isEmpty() -> "No exceptions. Open an app on Pebble and refresh settings to add it."
+                selected.isEmpty() -> "None selected"
                 else -> selected.joinToString()
             }
-            row("Keep selected apps running", detail) { chooseRunningApps(selected, recent) }
+            if (keepRunning) {
+                copy("Turn off Keep all apps running to choose individual apps.")
+            } else {
+                rows {
+                    entry(R.drawable.ic_apps, "Keep selected apps running", detail) { chooseRunningApps(selected, recent) }
+                    entry(R.drawable.ic_refresh, "Refresh last opened app", recent.ifBlank { "Open an app on your watch" }, settingsModel::refresh)
+                }
+            }
+            section("Experimental")
             val adaptive = options.getBoolean(WatchOptions.ADAPTIVE_SLEEP)
             add(body, toggle(this, "Sleep sooner after phone activity",
-                "Experimental. Shortens the wait after messages while Pebble is awake. Turn off if sync becomes unreliable.", adaptive) {
+                "Shortens the wait after messages. Turn off if sync becomes unreliable.", adaptive) {
                 editSetting(WatchOptions.ADAPTIVE_SLEEP) {
                     putBoolean(WatchOptions.ADAPTIVE_SLEEP, !adaptive)
                 }
             }, 8)
         }
-        alwaysOnSettings(options)
-        section("Session & recovery")
-        row("Pause Pebble session", "Resume by opening Pebble on the watch.") { updateWatch("pause", "Session paused. Open Pebble on the watch to resume.") }
-        row("Stop background app", "End the current Pebble background worker.") { updateWatch("stopWorker", "Background app stop requested.") }
-        row("Restart Pebble safely", "Return to Pebble’s home screen.") {
-            confirmWatchAction("Restart Pebble safely?", "Pebble opens at its home screen. The last app and background worker won’t reopen.", "restart", "Restart requested.")
+        section("Usage")
+        rows {
+            entry(R.drawable.ic_activity, "Battery diagnostics", "Watch usage, tests & saved results") { navigate("Diagnostics") }
         }
-        row("Watch permissions", "Review sensor, notification, and alarm access on the watch.", ::reviewWatchPermissions)
+    }
+
+    private fun recovery() {
+        section("Permissions")
+        copy("Review sensors, notifications and alarms on $watchName.")
+        action("Review on watch", true, ::reviewWatchPermissions)
+        section("Recovery")
+        rows {
+            entry(R.drawable.ic_moon, "Pause Pebble session", "Open Pebble on the watch to resume.") {
+                updateWatch("pause", "Session paused. Open Pebble on the watch to resume.")
+            }
+            entry(R.drawable.ic_apps, "Stop background app", "End the current Pebble background worker.") {
+                updateWatch("stopWorker", "Background app stop requested.")
+            }
+            entry(R.drawable.ic_refresh, "Restart Pebble safely", "Return to Pebble’s home screen.") {
+                confirmWatchAction("Restart Pebble safely?", "Pebble opens at its home screen. The last app and background worker won’t reopen.", "restart", "Restart requested.")
+            }
+        }
     }
 
     private fun chooseRunningApps(selected: List<String>, recent: String) {
@@ -1237,12 +1562,12 @@ class MainActivity : FragmentActivity() {
         dialog.show()
     }
 
-    private fun gesturePicker(options: DataMap, label: String, key: String, default: String) {
+    private fun gesturePicker(group: LinearLayout, options: DataMap, label: String, key: String, default: String) {
         val actions = listOf("apps", "holdBack", "holdUp", "holdSelect", "holdDown", "menu", "none")
         val labels = arrayOf("Wear OS apps", "Hold Back · Quiet Time by default", "Hold Up", "Hold Select",
             "Hold Down", "Open Pebble menu", "Off")
         val selected = actions.indexOf(options.getString(key)).takeIf { it >= 0 } ?: actions.indexOf(default)
-        row(label, labels[selected]) {
+        join(group, PhoneUi.row(this, label, labels[selected]) {
             AlertDialog.Builder(this).setTitle(label)
                 .setSingleChoiceItems(labels, selected) { dialog, index ->
                     dialog.dismiss()
@@ -1250,7 +1575,7 @@ class MainActivity : FragmentActivity() {
                         editSetting(key) { putString(key, actions[index]) }
                     }
                 }.setNegativeButton("Cancel", null).show()
-        }
+        })
     }
 
     private fun launcherSettings(options: DataMap) {
@@ -1259,24 +1584,15 @@ class MainActivity : FragmentActivity() {
         }
         section("Wear OS apps")
         val layouts = arrayOf(WatchOptions.LAUNCHER_GRID, WatchOptions.LAUNCHER_LIST)
-        val labels = arrayOf("Grid · 3 icons across", "Classic list")
         val selected = layouts.indexOf(options.getString(WatchOptions.LAUNCHER_LAYOUT, WatchOptions.DEFAULT_LAUNCHER_LAYOUT))
             .coerceAtLeast(0)
-        row("App launcher", labels[selected]) {
-            AlertDialog.Builder(this).setTitle("App launcher")
-                .setSingleChoiceItems(labels, selected) { dialog, index ->
-                    dialog.dismiss()
-                    if (index != selected) {
-                        editSetting(WatchOptions.LAUNCHER_LAYOUT) {
-                            putString(WatchOptions.LAUNCHER_LAYOUT, layouts[index])
-                        }
-                    }
-                }.setNegativeButton("Cancel", null).show()
+        modes(listOf("Grid", "List"), selected, listOf(R.drawable.ic_apps, R.drawable.ic_list)) { choice ->
+            editSetting(WatchOptions.LAUNCHER_LAYOUT) { putString(WatchOptions.LAUNCHER_LAYOUT, layouts[choice]) }
         }
         if (layouts[selected] == WatchOptions.LAUNCHER_GRID && options.containsKey(WatchOptions.FREQUENT_APPS)) {
             val enabled = options.getBoolean(WatchOptions.FREQUENT_APPS, WatchOptions.DEFAULT_FREQUENT_APPS)
             add(body, toggle(this, "Show frequently used apps",
-                "Show up to six apps you often open from this launcher. Your watch learns from those launches without needing usage access.", enabled) {
+                "Suggest up to six apps based on what you open here.", enabled) {
                 editSetting(WatchOptions.FREQUENT_APPS) {
                     putBoolean(WatchOptions.FREQUENT_APPS, !enabled)
                 }
@@ -1286,27 +1602,30 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun appearanceSettings(options: DataMap) {
-        section("Display appearance")
+        section("Watch face")
         if (!options.containsKey(WatchOptions.SCALING) || !options.containsKey(WatchOptions.COLOUR) ||
             !options.containsKey(WatchOptions.SPACING)) {
-            copy("Update Pebble Full on your watch to adjust scaling, colour and grid lines.")
+            row("Appearance", "Update your watch to adjust scaling, colour and grid lines.") { navigate("Update") }
             return
         }
-        row("Preview & presets", "Default · " + DisplayStyle.read(options).summary) {
-            DisplayEditor.show(this, options)
-        }
+        val face = options.getString(WatchOptions.ACTIVE_FACE).orEmpty()
         val profiles = options.getDataMap(WatchOptions.PROFILES)
-        if (profiles != null) {
-            val name = options.getString(WatchOptions.ACTIVE_FACE).orEmpty()
-            val detail = when {
-                name.isBlank() -> "Open a face on the watch, then tap Refresh above."
-                profiles.containsKey(name) -> "Last seen · $name uses a custom profile."
-                else -> "Last seen · $name uses the default style."
-            }
-            copy("$detail Choose Apply to in the editor to set a style for one face.")
-        } else {
-            copy("Update your watch to create a different profile for each watch face.")
+        val profile = if (face.isNotBlank()) profiles?.getDataMap(face) else null
+        val card = panel(this, SURFACE, 20, 18)
+        val target = when {
+            profile != null -> "Custom profile"
+            face.isNotBlank() -> "Using watch default"
+            else -> "Watch default"
         }
+        add(card, title(this, target, 14, FOREST), 4)
+        if (face.isNotBlank()) add(card, title(this, face, 24, INK), 4)
+        add(card, text(this, DisplayStyle.read(profile ?: options).summary, 15, MUTED), 16)
+        add(card, button(this, "Preview & edit appearance", FOREST, ON_PRIMARY, 0) {
+            DisplayEditor.show(this, options)
+        }, 0)
+        add(body, card, 10)
+        if (profiles == null) copy("Update the watch to save a style for each face.")
+        else if (face.isBlank()) copy("Open a face on the watch and tap Refresh to edit its style.")
     }
 
     private fun saveAppearance(face: String, style: DisplayStyle?) {
@@ -1339,23 +1658,15 @@ class MainActivity : FragmentActivity() {
             copy("Update Pebble Full on your watch to change its always-on display.")
             return
         }
-        copy("To use Minimal or Pebble, turn on Always On Display in your watch’s system settings.")
-        val modes = arrayOf(WatchOptions.AOD_MINIMAL, WatchOptions.AOD_PEBBLE, WatchOptions.AOD_OFF)
-        val labels = arrayOf("Minimal · Simple clock (default)", "Pebble · Dimmed watch face", "Off · Blank screen")
+        val choices = arrayOf(WatchOptions.AOD_MINIMAL, WatchOptions.AOD_PEBBLE, WatchOptions.AOD_OFF)
         val mode = options.getString(WatchOptions.AOD_MODE, WatchOptions.DEFAULT_AOD_MODE)
-        val selected = modes.indexOf(mode).coerceAtLeast(0)
-        row("Display mode", labels[selected]) {
-            AlertDialog.Builder(this).setTitle("Always-on display")
-                .setSingleChoiceItems(labels, selected) { dialog, checked ->
-                    dialog.dismiss()
-                    if (checked != selected) {
-                        editSetting(WatchOptions.AOD_MODE) {
-                            putString(WatchOptions.AOD_MODE, modes[checked])
-                        }
-                    }
-                }.setNegativeButton("Cancel", null).show()
+        val selected = choices.indexOf(mode).coerceAtLeast(0)
+        modes(listOf("Minimal clock", "Dimmed face", "Blank"), selected,
+            listOf(R.drawable.ic_clock, R.drawable.ic_watch, R.drawable.ic_moon)) { choice ->
+            editSetting(WatchOptions.AOD_MODE) { putString(WatchOptions.AOD_MODE, choices[choice]) }
         }
-        if (modes[selected] == WatchOptions.AOD_MINIMAL) {
+        if (mode != WatchOptions.AOD_OFF) copy("Turn on Always On Display in your watch’s system settings to see this when you lower your wrist.")
+        if (choices[selected] == WatchOptions.AOD_MINIMAL) {
             if (options.containsKey(AmbientStyle.KEY)) {
                 row("Customise clock", AmbientEditor.summary(options)) { AmbientEditor.show(this, options) }
                 return
@@ -1372,7 +1683,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun reviewWatchPermissions() {
-        updateWatch(WatchOptions.REVIEW_PERMISSIONS, "Open Pebble on the watch to review access.")
+        updateWatch(WatchOptions.REVIEW_PERMISSIONS, "Request queued. Open $appName on $watchName to review access.")
     }
 
     private fun confirmWatchAction(title: String, detail: String, command: String, success: String) {
@@ -1381,14 +1692,16 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun showSettingsNotice(settings: SettingsState) {
+        val working = settings.saving || settings.refreshing
+        settingsRefresh?.visibility = if (working) View.GONE else View.VISIBLE
+        settingsProgress?.apply {
+            contentDescription = if (settings.saving) "Saving changes to watch" else "Refreshing watch settings"
+            visibility = if (working) View.VISIBLE else View.GONE
+        }
         settingsNotice?.apply {
-            text = when {
-                settings.failed && settings.unsent -> "Changes not saved · Tap to retry or discard"
-                settings.failed -> "Watch unreachable · Tap to retry"
-                settings.saving -> "Saving changes to watch…"
-                settings.refreshing -> "Refreshing watch settings…"
-                else -> "Synced with watch · Refresh"
-            }
+            visibility = if (settings.failed) View.VISIBLE else View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            text = if (settings.unsent) "Changes not saved · Tap to retry or discard" else "Watch unreachable · Tap to retry"
             setOnClickListener {
                 when {
                     settings.failed && settings.unsent -> AlertDialog.Builder(this@MainActivity)
@@ -1397,8 +1710,7 @@ class MainActivity : FragmentActivity() {
                         .setPositiveButton("Retry") { _, _ -> settingsModel.retry() }
                         .setNegativeButton("Discard") { _, _ -> settingsModel.discard() }
                         .setNeutralButton("Cancel", null).show()
-                    settings.failed -> settingsModel.retry()
-                    else -> settingsModel.refresh()
+                    else -> settingsModel.retry()
                 }
             }
             isEnabled = !settings.saving && !settings.refreshing
@@ -1511,11 +1823,32 @@ class MainActivity : FragmentActivity() {
         }
     }
     private fun about() {
-        row("Version", BuildConfig.VERSION_NAME)
-        row("Project", "Unofficial fullscreen build of Pebble Wear by sidevesh. Source project: github.com/sidevesh/pebble-wear")
-        row("Using your watchface", "Briefly hold the centre of the face for the Pebble menu. Hold Back for your Pebble shortcut. Tap the bottom to toggle controls and swipe up from there for Wear OS apps. With Touch only, swipe up with two fingers instead.")
-        row("App compatibility", "Choose apps that support your Pebble watch model. Apps with settings or a phone component need the official Pebble app.")
+        val name = panel(this, SURFACE, 21, 18)
+        name.gravity = Gravity.CENTER
+        name.addView(ImageView(this).apply { setImageResource(R.drawable.brand_pixels) },
+            LinearLayout.LayoutParams(dp(this, 54), dp(this, 54)))
+        Ui.gap(name, 10)
+        name.addView(title(this, appName, 25, INK).apply { gravity = Gravity.CENTER })
+        name.addView(text(this, "${BuildConfig.VERSION_NAME} · Build ${BuildConfig.VERSION_CODE}", 14, MUTED).apply { gravity = Gravity.CENTER })
+        add(body, name, 12)
+        section("Using PebbleOS")
+        rows {
+            entry(R.drawable.ic_touch, "Buttons & gestures", "Hold the centre of the face to open the Pebble menu.") {
+                navigate(if (prefs.contains("watch")) "Controls" else "Setup")
+            }
+            entry(R.drawable.ic_apps, "Apps & watch faces", "Choose apps for your Pebble model. Phone features need the official Pebble app.", ::openPebble)
+            if (prefs.getBoolean("pebbleAdded", false)) {
+                entry(R.drawable.ic_watch, "Rename in Pebble", "Open Devices and choose Rename in the watch menu.", ::openPebble)
+            }
+        }
+        section("Project")
+        rows {
+            entry(R.drawable.ic_external, "Pebble Wear by sidevesh", "$appName is an unofficial fullscreen build.") {
+                openLink("https://github.com/sidevesh/pebble-wear")
+            }
+        }
     }
+
     private fun toggleBridge(value: Boolean): Boolean {
         if (value && com.google.android.gms.common.GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(this) != com.google.android.gms.common.ConnectionResult.SUCCESS) {
             report("Check that your watch is paired and Google Play services is up to date."); return false
@@ -1577,11 +1910,19 @@ class MainActivity : FragmentActivity() {
             }
         }
     }
-    private fun selectWatch(node: Node) {
+    private fun selectWatch(node: Node, confirmed: Boolean = false) {
         val previous = prefs.getString("watch", null)
         if (previous != node.id) {
-            if (watchUpdater.backups.state.value.busy || watchUpdater.state.value.progress != null) {
+            if (watchUpdater.backups.state.value.busy || watchUpdater.state.value.progress != null || watchUpdater.state.value.awaitingApproval) {
                 report("Finish the current backup or watch transfer before changing watches.")
+                return
+            }
+            if (previous != null && !confirmed) {
+                val unsaved = if (settingsModel.state.value.unsent) " Unsent settings will be discarded." else ""
+                AlertDialog.Builder(this).setTitle("Switch to ${node.displayName}?")
+                    .setMessage("This disconnects $watchName and resets the Pebble link on this phone.$unsaved")
+                    .setNegativeButton("Keep current watch", null)
+                    .setPositiveButton("Switch watch") { _, _ -> selectWatch(node, confirmed = true) }.show()
                 return
             }
             if (prefs.getBoolean("relay", false) && !toggleBridge(false)) {
@@ -1726,14 +2067,16 @@ class MainActivity : FragmentActivity() {
         try {
             val features = HealthConnectClient.getOrCreate(this).features
             if (features.getFeatureStatus(androidx.health.connect.client.HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) == androidx.health.connect.client.HealthConnectFeatures.FEATURE_STATUS_AVAILABLE)
-                permissions.launch(setOf("android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"))
+                backgroundPermission.launch(setOf("android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"))
             else report("Background health reads unavailable. You can still sync manually.")
         } catch (error: Exception) { report("Health Connect unavailable. Install or update it to enable background sync.") }
     }
     private fun sync() {
-        report("Syncing measured health history…")
-        lifecycleScope.launch {
+        if (syncJob?.isActive == true) return
+        report("Preparing health history…")
+        syncJob = lifecycleScope.launch {
             try { report(HealthSync.sync(this@MainActivity, true)); HealthSync.schedule(this@MainActivity) }
+            catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { report("Sync unavailable. ${error.message}") }
         }
     }

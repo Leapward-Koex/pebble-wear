@@ -12,16 +12,16 @@ idle capture and resumes the same ARM guest. The view can show its retained
 frame while live updates resume. Starting and recovery messages are for a
 firmware boot or restart.
 
-Turn on **Keep apps running with screen off** in the phone companion to start a
-continuous session when opening Pebble. Its foreground service and partial CPU
+On the phone, open **Settings → Battery**. Turn on **Keep all apps running**
+to start a continuous session when opening Pebble. Its foreground service and partial CPU
 wake lock keep callbacks ticking while the Android activity is hidden or
 ambient. Android skips deferred worker jobs during that session.
 
 ## Keeping individual apps running
 
-Leave **Keep apps running with screen off** off. Open the desired Pebble app on
-the watch and tap **Refresh** in **Settings → Watch behavior** on the phone.
-Under **Keep selected apps running**, tick the last app you opened and save.
+In **Settings → Battery**, leave **Keep all apps running** off. Open the desired
+Pebble app on the watch, then tap **Refresh last opened app** on the phone.
+Open **Keep selected apps running**, tick the last app you opened and tap **Save**.
 Repeat for other apps. The list holds up to 24 names. Apps with identical
 display names share a choice.
 
@@ -36,7 +36,7 @@ list without deleting it.
 The session notification offers Pause and registers the running watch screen as
 an Ongoing Activity. On supported Wear OS versions, this can keep Pebble visible
 past the system's inactivity timeout when notifications are allowed. The phone
-companion also offers Pause Pebble session under Settings → Watch behavior.
+companion also offers **Settings → Permissions & recovery → Pause Pebble session**.
 The guest parks after its event leases expire. With continuous execution
 enabled, reopening Pebble starts another session. A visible interactive Pebble
 display always executes, even after Pause.
@@ -50,9 +50,9 @@ keeps the CPU available without holding the display on. It is intentionally held
 for the whole session and released when its service stops. A firmware crash loop
 stops the session at the existing recovery threshold to avoid an idle wake lock.
 
-Android Doze ignores ordinary wake locks. In the phone companion, use **Settings →
-Watch behavior → Watch permissions**, then open **Background battery access** on
-the watch to grant the battery optimization
+Android Doze ignores ordinary wake locks. On the phone, choose
+**Settings → Permissions & recovery → Review on watch**. Open **Background
+battery access** on the watch to grant the battery optimization
 exemption. Without it, the foreground
 session alone cannot promise continued execution through deep idle. OEM power
 management, force-stop and process death can still interrupt the app; this is not
@@ -76,7 +76,8 @@ References:
 
 ## Short background events
 
-**Sleep sooner after phone activity** is experimental and off by default.
+Under **Settings → Battery**, **Sleep sooner after phone activity** is
+experimental and off by default.
 An awake guest gets at least 900 ms after an incoming phone frame and 500 ms
 after an outgoing reply. The usual 1,500 ms still applies while starting,
 reconnecting or waking a parked guest. Messages extend any shorter deadline.

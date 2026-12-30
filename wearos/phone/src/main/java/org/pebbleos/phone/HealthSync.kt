@@ -65,7 +65,7 @@ object HealthSync {
         val client = HealthConnectClient.getOrCreate(context)
         val granted = client.permissionController.getGrantedPermissions()
         reconcile(context,granted)
-        if (granted.none { it in permissions }) { clear(context); return "Health access removed; imported watch data cleared." }
+        if (granted.none { it in permissions }) { clear(context); return "Health access removed. Removal of imported data queued." }
         val prefs = context.getSharedPreferences("bridge", 0)
         val source = selectedSource(context) ?: run {
             val previous = prefs.getString("source", null)
@@ -168,7 +168,7 @@ object HealthSync {
         val item = request.asPutDataRequest()
         if (urgent) item.setUrgent()
         Wearable.getDataClient(context).putDataItem(item).await()
-        return "Health history is ready to sync to your watch."
+        return "Health history queued for your watch."
     }
     suspend fun clear(context: Context) {
         val request=PutDataMapRequest.create("/pebble/health/v3")

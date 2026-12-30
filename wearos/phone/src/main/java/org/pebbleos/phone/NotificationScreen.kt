@@ -1,11 +1,14 @@
 package org.pebbleos.phone
 
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.view.View
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Toast
 import com.google.android.gms.wearable.DataMap
 import org.pebbleos.bridge.AlertOptions
 import org.pebbleos.bridge.ui.Ui
@@ -17,92 +20,131 @@ internal class NotificationScreen(
     private val openPebble: () -> Unit,
     private val edit: (String, DataMap.() -> Unit) -> Unit
 ) {
+    companion object {
+        private const val PIXEL_WATCH = "com.google.android.apps.wear.companion"
+
+        @JvmStatic
+        fun phoneSetup(body: LinearLayout, selected: Boolean, openPebble: () -> Unit) {
+            val context = body.context
+            val manager = context.packageManager
+            val links = group(context)
+            fun shortcut(icon: Int, name: String, detail: String, launch: Intent) {
+                join(links, item(context, icon, name, detail) {
+                    try {
+                        context.startActivity(launch)
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(context, "Check that $name is installed and enabled.", Toast.LENGTH_LONG).show()
+                    } catch (_: SecurityException) {
+                        Toast.makeText(context, "Open $name from your home screen.", Toast.LENGTH_LONG).show()
+                    }
+                })
+            }
+            add(body, title(context, "Phone setup", 17, INK).apply { isAccessibilityHeading = true }, 8)
+            join(links, item(context, R.drawable.ic_phone, "Pebble app", "Choose which apps forward alerts", openPebble))
+            val galaxy = manager.getLaunchIntentForPackage(GalaxySetupActivity.WEARABLE)
+            if (galaxy != null) {
+                shortcut(R.drawable.ic_watch, "Galaxy Wearable", "Watch settings → Notifications → App notifications", galaxy)
+            }
+            manager.getLaunchIntentForPackage(PIXEL_WATCH)?.let {
+                shortcut(R.drawable.ic_watch, "Google Pixel Watch", "Manage mirroring in Notifications", it)
+            }
+            if (selected && galaxy != null) {
+                shortcut(R.drawable.ic_settings, "Galaxy Watch7 mirroring", "Review app switches with Shizuku",
+                    Intent(context, GalaxySetupActivity::class.java))
+            }
+            add(body, links, 12)
+        }
+    }
+
     private val context = body.context
     private val mode = options.getString(AlertOptions.MODE, AlertOptions.PEBBLE)
     private val vibration = options.getString(AlertOptions.VIBRATION, AlertOptions.PEBBLE)
 
     fun show(demo: AlertDemo, sendDemo: () -> Unit) {
-        choice("Notification delivery", AlertOptions.MODE, linkedMapOf(
+        val delivery = group(context)
+        choice(delivery, R.drawable.ic_bell, "Notification delivery", AlertOptions.MODE, linkedMapOf(
             AlertOptions.PEBBLE to "PebbleOS · Recommended",
             AlertOptions.WEAR to "Wear OS only",
             AlertOptions.HYBRID to "Hybrid · PebbleOS when open and awake"
         ))
-        val guide = panel(context, MINT, 18, 16)
-        val (heading, detail) = when {
-            mode == AlertOptions.WEAR -> "Use watch mirroring" to
-                "Turn on app mirroring in Galaxy Wearable or Google Pixel Watch. PebbleOS skips recognised messages from the Pebble app."
-            mode == AlertOptions.HYBRID -> "Use both systems" to
-                "Keep watch mirroring on. PebbleOS also shows alerts when open and awake, so you may see two copies then."
-            vibration == AlertOptions.WEAR -> "Wear OS handles vibration" to
-                "Keep watch mirroring on for Wear OS to vibrate. You may see two copies. To avoid duplicates, choose PebbleOS vibration and turn off mirroring for the same apps."
-            else -> "Avoid duplicate alerts" to
-                "Keep phone notifications on. For apps you want in PebbleOS, enable forwarding in Pebble and turn off mirroring in Galaxy Wearable or Google Pixel Watch."
+        if (mode != AlertOptions.WEAR) {
+            choice(delivery, R.drawable.ic_watch, "Vibration", AlertOptions.VIBRATION, linkedMapOf(
+                AlertOptions.PEBBLE to "PebbleOS",
+                AlertOptions.WEAR to "Wear OS · Requires mirroring",
+                AlertOptions.OFF to "Off · Mute PebbleOS only"
+            ))
         }
-        add(guide, title(context, heading, 17, INK), 5)
-        add(guide, text(context, detail, 15, INK), 0)
-        add(body, guide, 12)
+        add(body, delivery, 10)
+        val guidance = when {
+            mode == AlertOptions.WEAR ->
+                "Keep watch mirroring on. PebbleOS skips recognised alerts from the Pebble app."
+            mode == AlertOptions.HYBRID ->
+                "Keep watch mirroring on. When PebbleOS is open and awake, both systems may show the same alert."
+            vibration == AlertOptions.WEAR ->
+                "Wear OS needs mirroring to vibrate. If you see duplicates, choose PebbleOS vibration and turn off mirroring."
+            else ->
+                "Keep phone alerts on. Forward notifications in Pebble, then turn off mirroring for the same apps in your watch’s companion app."
+        }
+        add(body, text(context, guidance, 15, MUTED), 16)
         val label = if (demo.running) "Sending demo…" else "Send demo notification"
         add(body, button(context, label, FOREST, ON_PRIMARY, 0, sendDemo).apply {
             isEnabled = !demo.running
+            alpha = if (demo.running) .65f else 1f
         }, 6)
-        val result = demo.message.ifEmpty { "Uses current watch settings. Skips app exceptions." }
+        val result = demo.message.ifEmpty { "Tests watch delivery only. App exceptions are skipped." }
         add(body, text(context, result, 14, if (demo.message.isEmpty()) MUTED else FOREST).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }, 16)
-        if (mode == AlertOptions.WEAR) return
+        }, 22)
+        if (mode != AlertOptions.WEAR) pebbleAlerts()
+        phoneSetup(body, true, openPebble)
+    }
 
-        add(body, title(context, "PebbleOS alerts", 17, INK), 8)
+    private fun pebbleAlerts() {
+        val alerts = group(context)
         if (options.containsKey(AlertOptions.WEAR_APPS)) {
             val apps = options.getStringArrayList(AlertOptions.WEAR_APPS).orEmpty()
             val recent = options.getStringArrayList(AlertOptions.RECENT).orEmpty().filter(AlertOptions::validName)
-            if (apps.isEmpty() && recent.isEmpty()) {
-                add(body, row(context, "Choose apps in Pebble",
-                    "For Wear OS only, turn off forwarding for those apps in Pebble and keep watch mirroring on.",
-                    openPebble), 8)
-            } else {
+            if (apps.isNotEmpty() || recent.isNotEmpty()) {
                 val summary = if (apps.isEmpty()) "Choose recent apps or add one by name"
                     else apps.joinToString(limit = 3, truncated = "+${apps.size - 3} more")
-                add(body, row(context, "Wear OS only for selected apps", summary) { chooseApps(apps, recent) }, 8)
+                join(alerts, row(context, "Wear OS only for selected apps", summary) { chooseApps(apps, recent) })
             }
         }
-        choice("Vibration", AlertOptions.VIBRATION, linkedMapOf(
-            AlertOptions.PEBBLE to "PebbleOS",
-            AlertOptions.WEAR to "Wear OS · Requires mirroring",
-            AlertOptions.OFF to "Off · Mute PebbleOS only"
-        ))
         if (mode == AlertOptions.PEBBLE) {
-            val buzz = if (vibration == AlertOptions.PEBBLE) {
-                " Wear OS can buzz on arrival even during Pebble Quiet Time. Use Do Not Disturb on the watch to silence it."
-            } else ""
-            switch(AlertOptions.RAISE, "Show on wrist raise",
-                "Hold alerts for up to a minute while the watch sleeps.$buzz")
+            switch(alerts, AlertOptions.RAISE, "Show on wrist raise", "Hold alerts for up to a minute while the watch sleeps.")
         }
-        switch(AlertOptions.DND, "Respect Do Not Disturb",
-            "Skip new PebbleOS alerts when the watch is in Do Not Disturb mode.")
-        switch(AlertOptions.DISMISS, "Follow phone dismissals",
-            "Forward dismissals from the Pebble app to PebbleOS. The watch’s Dismiss action can still clear alerts on your phone.")
+        switch(alerts, AlertOptions.DND, "Respect Do Not Disturb", "Skip new alerts while the watch is in this mode.")
+        switch(alerts, AlertOptions.DISMISS, "Follow phone dismissals",
+            "Clear alerts dismissed on your phone. Watch actions can still dismiss phone alerts.")
+        if (alerts.childCount == 0) return
+        add(body, title(context, "PebbleOS alerts", 17, INK).apply { isAccessibilityHeading = true }, 8)
+        val buzz = mode == AlertOptions.PEBBLE && vibration == AlertOptions.PEBBLE && options.getBoolean(AlertOptions.RAISE)
+        add(body, alerts, if (buzz) 8 else 22)
+        if (buzz) {
+            add(body, text(context, "When holding alerts, Wear OS can buzz during Pebble Quiet Time. Use Do Not Disturb on the watch to silence it.", 14, MUTED), 22)
+        }
     }
 
-    private fun choice(label: String, key: String, choices: Map<String, String>) {
+    private fun choice(parent: LinearLayout, icon: Int, label: String, key: String, choices: Map<String, String>) {
         if (!options.containsKey(key)) return
         val values = choices.keys.toList()
         val selected = values.indexOf(options.getString(key)).coerceAtLeast(0)
         val labels = choices.values.toTypedArray()
-        add(body, row(context, label, labels[selected]) {
+        join(parent, item(context, icon, label, labels[selected]) {
             AlertDialog.Builder(context).setTitle(label)
                 .setSingleChoiceItems(labels, selected) { dialog, index ->
                     dialog.dismiss()
                     if (index != selected) edit(key) { putString(key, values[index]) }
                 }.setNegativeButton("Cancel", null).show()
-        }, 8)
+        })
     }
 
-    private fun switch(key: String, label: String, detail: String) {
+    private fun switch(parent: LinearLayout, key: String, label: String, detail: String) {
         if (!options.containsKey(key)) return
         val checked = options.getBoolean(key, true)
-        add(body, toggle(context, label, detail, checked) {
+        join(parent, toggle(context, label, detail, checked) {
             edit(key) { putBoolean(key, !checked) }
-        }, 8)
+        })
     }
 
     private fun chooseApps(selected: List<String>, recent: List<String>) {

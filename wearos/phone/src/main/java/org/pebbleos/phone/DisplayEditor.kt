@@ -7,20 +7,25 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.Window
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Toast
+import androidx.activity.ComponentDialog
+import androidx.activity.addCallback
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
@@ -37,6 +42,104 @@ import org.pebbleos.bridge.WatchOptions
 import org.pebbleos.bridge.ui.Ui
 import org.pebbleos.phone.PhoneUi.*
 import org.pebbleos.wear.DisplaySample
+
+/** Shared editor layout. Keep the preview in sight unless it would crowd out the settings. */
+internal class WatchStyleDialog(
+    context: Context,
+    heading: String,
+    sample: View,
+    sampleLimit: Int = Int.MAX_VALUE,
+    private val dirty: () -> Boolean,
+    save: () -> Unit
+) : ComponentDialog(context) {
+    private val screen = context.resources.configuration
+    private val widthDp = minOf(screen.screenWidthDp - 20, 468)
+    private val heightDp = minOf(screen.screenHeightDp - 44, 840)
+    private val compact = widthDp < 320 || screen.fontScale > 1.25f
+    val diameter = minOf(sampleLimit, dp(context, minOf(176, (widthDp - 56) / 2)))
+    val controls = Ui.column(context)
+    val caption = title(context, "Preview", 16, LIME)
+    val note = text(context, "", 13, HERO_DETAIL).apply {
+        maxLines = 3
+        ellipsize = TextUtils.TruncateAt.END
+    }
+    private val tools = Ui.column(context)
+    private var confirmation: AlertDialog? = null
+
+    init {
+        requestWindowFeature(Window.FEATURE_NO_TITLE)
+        window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        setCanceledOnTouchOutside(false)
+        onBackPressedDispatcher.addCallback { exit() }
+        val root = panel(context, PAPER, 26, 14)
+        val scrollBody = Ui.column(context)
+        val header = if (heightDp < 590 || compact) scrollBody else root
+        add(header, title(context, heading, 22, INK), 12)
+        val stage = panel(context, HERO, 20, 12).apply {
+            orientation = if (compact) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        val ring = FrameLayout(context).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.BLACK)
+                setStroke(dp(context, 2), 0x40ffffff)
+            }
+        }
+        sample.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.BLACK)
+        }
+        sample.clipToOutline = true
+        ring.addView(sample, FrameLayout.LayoutParams(diameter, diameter, Gravity.CENTER))
+        val size = diameter + dp(context, 6)
+        stage.addView(ring, LinearLayout.LayoutParams(size, size))
+        add(tools, caption, 2)
+        add(tools, note, 6)
+        stage.addView(tools, if (compact) {
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(context, 10) }
+        } else {
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(context, 12) }
+        })
+        add(header, stage, 12)
+        scrollBody.addView(controls)
+        root.addView(ScrollView(context).apply { addView(scrollBody) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        val actions = LinearLayout(context).apply { setPadding(0, dp(context, 8), 0, 0) }
+        actions.addView(button(context, "Cancel", PAPER, FOREST, 0, ::exit), LinearLayout.LayoutParams(0, -2, 1f))
+        actions.addView(button(context, "Apply", FOREST, ON_PRIMARY, 0) { save() }, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(actions)
+        setContentView(root)
+    }
+
+    fun previewAction(label: String, action: () -> Unit) =
+        button(context, label, HERO, HERO_INK, HERO_DETAIL) { action() }.apply {
+            minimumHeight = dp(context, 48)
+            setPadding(dp(context, 6), dp(context, 4), dp(context, 6), dp(context, 4))
+            add(tools, this, 4)
+        }
+
+    private fun exit() {
+        if (!dirty()) {
+            cancel()
+            return
+        }
+        confirmation = AlertDialog.Builder(context).setTitle("Discard changes?")
+            .setMessage("These edits haven’t been applied to your watch.")
+            .setNegativeButton("Keep editing", null)
+            .setPositiveButton("Discard") { _, _ -> cancel() }.show()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        window?.setLayout(dp(context, widthDp), dp(context, heightDp))
+    }
+
+    override fun onStop() {
+        confirmation?.dismiss()
+        confirmation = null
+        super.onStop()
+    }
+}
 
 class DisplayEditor : DialogFragment() {
     companion object {
@@ -83,7 +186,8 @@ class DisplayEditor : DialogFragment() {
     private val preview = MutableStateFlow<DisplayStyle?>(draft)
     private var rendering: Job? = null
     private var picker: AlertDialog? = null
-    private lateinit var controls: LinearLayout
+    private lateinit var sheet: WatchStyleDialog
+    private val controls get() = sheet.controls
 
     private fun current() = profiles?.getDataMap(face)?.let { DisplayStyle.read(it) } ?: defaults
 
@@ -99,27 +203,24 @@ class DisplayEditor : DialogFragment() {
         draft = DisplayStyle.decode(state?.getString("draft")) ?: current()
         zoomed = state?.getBoolean("zoomed") == true
         val context = requireContext()
-        val root = Ui.column(context)
-        val inset = dp(context, 14)
-        root.setPadding(inset, inset, inset, inset)
-        root.setBackgroundColor(context.getColor(PAPER))
-        val scrollBody = Ui.column(context)
-        val height = resources.configuration.screenHeightDp
-        val header = if (height < 600 || resources.configuration.fontScale > 1.3f) { scrollBody } else { root }
-        val heading = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        heading.addView(title(context, "Display appearance", 21, INK), LinearLayout.LayoutParams(0, -2, 1f))
-        add(header, heading, 8)
-        val image = ImageView(context).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.BLACK)
+        val image = ImageView(context).apply { isFocusable = true }
+        sheet = WatchStyleDialog(context, "Display appearance", image, panelSize, { draft != current() }) {
+            if (preview.value == null && draft != current()) {
+                preview.value = draft
+                picker = AlertDialog.Builder(context).setTitle("Apply your edits?")
+                    .setMessage("You were looking at the saved style. Your edited preview is now visible.")
+                    .setNegativeButton("Keep editing", null)
+                    .setPositiveButton("Apply") { _, _ -> save(draft) }.show()
+            } else {
+                save(draft)
             }
-            clipToOutline = true
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            isFocusable = true
         }
-        val space = minOf((height / 4).coerceIn(130, 215), resources.configuration.screenWidthDp - 72)
-        val diameter = minOf(panelSize, dp(context, space))
+        val diameter = sheet.diameter
+        fun compare() {
+            preview.value = if (preview.value == null) draft else null
+        }
+        val compareButton = sheet.previewAction("Show saved", ::compare)
+        image.setOnClickListener { compare() }
         lateinit var zoomButton: Button
         fun updateZoom() {
             zoomButton.text = if (zoomed) { "Full face" } else { "4× zoom" }
@@ -135,16 +236,11 @@ class DisplayEditor : DialogFragment() {
                 image.scaleType = ImageView.ScaleType.FIT_CENTER
             }
         }
-        zoomButton = button(context, "", SURFACE, FOREST, LINE) {
+        zoomButton = sheet.previewAction("4× zoom") {
             zoomed = !zoomed
             updateZoom()
         }
-        heading.addView(zoomButton, LinearLayout.LayoutParams(-2, -2))
         updateZoom()
-        header.addView(image, LinearLayout.LayoutParams(diameter, diameter).apply { gravity = Gravity.CENTER_HORIZONTAL })
-        val caption = text(context, "", 13, MUTED).apply { gravity = Gravity.CENTER }
-        add(header, caption, 8)
-        image.setOnClickListener { preview.value = if (preview.value == null) { draft } else { null } }
         preview.value = draft
         val resolution = panelSize
         val hideButtons = touchOnly
@@ -152,6 +248,10 @@ class DisplayEditor : DialogFragment() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 preview.collect { selection ->
                     val style = selection ?: current()
+                    val saved = selection == null
+                    sheet.caption.text = if (saved) "Saved style" else "Preview"
+                    compareButton.text = if (saved) "Show preview" else "Show saved"
+                    image.contentDescription = compareButton.text
                     val bitmap = withContext(Dispatchers.Default) {
                         val pixels = DisplaySample.render(resolution, style.scaling, style.colour, style.spacing,
                             hideButtons, style.gridColour, style.gridOpacity)
@@ -160,38 +260,13 @@ class DisplayEditor : DialogFragment() {
                         }
                     }
                     if (selection == preview.value) {
-                        image.contentDescription = if (selection == null) { "Show preview" } else { "Compare with saved style" }
-                        caption.text = if (selection == null) {
-                            "Saved style · Tap to return"
-                        } else {
-                            "180 px sample on $panelSize px · Tap to compare"
-                        }
                         image.setImageDrawable(BitmapDrawable(resources, bitmap).apply { setFilterBitmap(!zoomed) })
                     }
                 }
             }
         }
-        controls = Ui.column(context)
-        scrollBody.addView(controls)
-        root.addView(ScrollView(context).apply { addView(scrollBody) }, LinearLayout.LayoutParams(-1, 0, 1f))
-        val actions = LinearLayout(context)
-        actions.addView(button(context, "Cancel", PAPER, FOREST, 0) { dismiss() },
-            LinearLayout.LayoutParams(0, -2, 1f))
-        actions.addView(button(context, "Apply", FOREST, ON_PRIMARY, 0) { save(draft) },
-            LinearLayout.LayoutParams(0, -2, 1f))
-        root.addView(actions)
         refresh(draft)
-        return Dialog(context).apply {
-            requestWindowFeature(Window.FEATURE_NO_TITLE)
-            setContentView(root)
-        }
-    }
-
-    override fun onStart() {
-        super.onStart()
-        val screen = resources.configuration
-        dialog?.window?.setLayout(dp(requireContext(), minOf(screen.screenWidthDp - 12, 460)),
-            dp(requireContext(), minOf(screen.screenHeightDp - 44, 820)))
+        return sheet
     }
 
     override fun onDestroyView() {
@@ -235,82 +310,91 @@ class DisplayEditor : DialogFragment() {
         preview.value = draft
         val context = requireContext()
         controls.removeAllViews()
+        val target = face.ifBlank { "Watch default" }
+        sheet.note.text = "$target\n180 px sample → $panelSize px"
         if (profiles != null) {
-            val target = face.ifBlank { "Watch default" }
             val detail = when {
-                face.isNotEmpty() -> "Only when this face is active"
+                face.isNotEmpty() && profiles?.containsKey(face) == true -> "Only this face uses this profile."
+                face.isNotEmpty() -> "Apply to create a profile for this face."
                 activeFace.isNotBlank() && profiles?.containsKey(activeFace) == true ->
-                    "$activeFace has its own profile. Select it here to edit it."
-                activeFace.isNotBlank() -> "All faces without a profile · Last seen $activeFace"
-                else -> "All faces without a profile"
+                    "$activeFace has its own profile. Select it to edit that face."
+                else -> "Used by all faces without a profile."
             }
-            add(controls, row(context, "Apply to · $target", detail, ::chooseTarget), 8)
+            add(controls, item(context, R.drawable.ic_watch, "Apply to · $target", detail, ::chooseTarget), 12)
         }
+        val appearance = group(context)
+        val note = when (draft.scaling) {
+            "inset" -> if (touchOnly) "Touch only expands the inset to fill the screen." else "Leaves room for buttons around the face."
+            "double", "triple" -> "Only 180 px faces use fixed scaling. Native apps still fill the screen."
+            "nearest" -> "Sharp edges can give lines uneven widths."
+            "full" -> "Smooths the face across the full screen."
+            else -> "Blends pixel edges to keep lines even."
+        }
+        join(appearance, row(context, "Scaling", scaleNames.getValue(draft.scaling) + "\n" + note) {
+            choose("Scaling", scaleNames, draft.scaling) { refresh(draft.copy(scaling = it)) }
+        })
+        join(appearance, row(context, "Colour filter", colourNames.getValue(draft.colour)) {
+            choose("Colour filter", colourNames, draft.colour) { refresh(draft.copy(colour = it)) }
+        })
+        add(controls, appearance, 16)
+        add(controls, title(context, "Pixel grid", 18, INK), 8)
+        val grid = panel(context, SURFACE, 18, 16)
         val gapLabel = text(context, "", 14, MUTED)
         fun showGap() {
             val pitch = DisplaySample.pixelPitch(panelSize, draft.scaling, draft.spacing, touchOnly)
             val gap = pitch * draft.spacing / 100
             gapLabel.text = when {
-                draft.spacing == 0 -> "Grid off · Increase thickness to show lines"
-                draft.gridOpacity == 0 -> "%.2f watch px · Transparent".format(gap)
-                else -> "%.2f watch px between pixels".format(gap)
+                draft.spacing == 0 -> "Grid off. Increase thickness to show lines."
+                draft.gridOpacity == 0 -> "Grid hidden. Increase opacity to show lines."
+                else -> "Line width on watch · %.2f px".format(gap)
             }
         }
         showGap()
-        percentSlider("Grid line thickness", draft.spacing, spacingLimit, gapLabel) {
+        percentSlider(grid, "Line thickness", draft.spacing, spacingLimit, gapLabel) {
             draft = draft.copy(spacing = it)
             showGap()
         }
         if (supportsGrid) {
-            percentSlider("Grid opacity", draft.gridOpacity, 100) {
+            percentSlider(grid, "Opacity", draft.gridOpacity, 100) {
                 draft = draft.copy(gridOpacity = it)
                 showGap()
             }
             val colour = row(context, "Grid colour", draft.gridName, ::chooseGridColour)
             colour.addView(swatch(draft.gridColour), 1)
-            add(controls, colour, 8)
+            add(grid, colour, 0)
         } else {
-            add(controls, text(context, "Update the watch to adjust grid colour and opacity.", 14, MUTED), 8)
+            add(grid, text(context, "Update the watch to adjust grid colour and opacity.", 14, MUTED), 4)
         }
         if (spacingLimit < WatchOptions.MAX_SPACING) {
-            add(controls, text(context, "This watch supports grid lines up to $spacingLimit% thick.", 14, MUTED), 8)
+            add(grid, text(context, "This watch supports lines up to $spacingLimit% thick.", 14, MUTED), 0)
         }
-        add(controls, row(context, "Colour filter", colourNames.getValue(draft.colour)) {
-            choose("Colour filter", colourNames, draft.colour) { refresh(draft.copy(colour = it)) }
-        }, 8)
-        add(controls, row(context, "Scaling", scaleNames.getValue(draft.scaling)) {
-            choose("Scaling", scaleNames, draft.scaling) { refresh(draft.copy(scaling = it)) }
-        }, 8)
-        add(controls, row(context, "Presets", "Save, load or manage styles on this phone") {
+        add(controls, grid, 12)
+        add(controls, row(context, "Phone presets", "Save, load or manage styles on this phone") {
+            preview.value = draft
             DisplayPresets(context).show(draft) { preset ->
                 if (supported(preset)) {
                     refresh(preset)
                 }
             }
         }, 8)
-        val note = when (draft.scaling) {
-            "inset" -> if (touchOnly) { "Touch only expands the inset to fill the screen." } else { "Leaves room for buttons around the face." }
-            "double", "triple" -> "Only 180 px faces support fixed scaling. Native apps still fill the screen."
-            "nearest" -> "Sharp edges can give lines uneven widths."
-            "full" -> "Smooths the face across the full screen."
-            else -> "Blends the edges of pixels to keep lines even."
-        }
-        add(controls, text(context, note, 14, MUTED), 10)
         add(controls, button(context, "Restore display defaults", SURFACE, FOREST, LINE) {
             refresh(DisplayStyle())
         }, 8)
         if (face.isNotEmpty() && profiles?.containsKey(face) == true) {
             add(controls, button(context, "Remove face profile", SURFACE, FOREST, LINE) {
-                AlertDialog.Builder(context).setTitle("Remove profile for $face?")
+                picker = AlertDialog.Builder(context).setTitle("Remove profile for $face?")
                     .setMessage("This face will use the watch default.").setNegativeButton("Cancel", null)
                     .setPositiveButton("Remove") { _, _ -> save(null) }.show()
             }, 8)
         }
     }
 
-    private fun percentSlider(name: String, value: Int, limit: Int, detail: View? = null, change: (Int) -> Unit) {
+    private fun percentSlider(parent: LinearLayout, name: String, value: Int, limit: Int, detail: View? = null, change: (Int) -> Unit) {
         val context = requireContext()
-        val label = title(context, "$name · $value%", 16, INK)
+        val heading = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        heading.addView(title(context, name, 16, INK), LinearLayout.LayoutParams(0, -2, 1f))
+        val label = title(context, "$value%", 16, FOREST)
+        heading.addView(label)
         val slider = SeekBar(context).apply {
             max = limit
             progress = value
@@ -324,15 +408,15 @@ class DisplayEditor : DialogFragment() {
                 if (!fromUser) return
                 change(progress)
                 preview.value = draft
-                label.text = "$name · $progress%"
+                label.text = "$progress%"
                 if (Build.VERSION.SDK_INT >= 30) slider.stateDescription = "$progress%"
             }
             override fun onStartTrackingTouch(slider: SeekBar) {}
             override fun onStopTrackingTouch(slider: SeekBar) {}
         })
-        add(controls, label, 0)
-        if (detail != null) add(controls, detail, 0)
-        add(controls, slider, 4)
+        add(parent, heading, 2)
+        if (detail != null) add(parent, detail, 0)
+        add(parent, slider, 4)
     }
 
     private fun swatch(colour: Int) = View(requireContext()).apply {
@@ -370,7 +454,8 @@ class DisplayEditor : DialogFragment() {
             addView(sample)
         }
         add(content, custom, 8)
-        for (pair in gridColours.entries.chunked(2)) {
+        val columns = if (resources.configuration.fontScale > 1.2f || resources.configuration.screenWidthDp < 360) 1 else 2
+        for (pair in gridColours.entries.chunked(columns)) {
             val choices = LinearLayout(context)
             for ((colour, name) in pair) {
                 val chip = LinearLayout(context).apply {
@@ -420,21 +505,34 @@ class DisplayEditor : DialogFragment() {
             }
         }
         if (targets.size == 1) {
-            AlertDialog.Builder(requireContext()).setTitle("Watch face profiles")
+            picker = AlertDialog.Builder(requireContext()).setTitle("Watch face profiles")
                 .setMessage("Open a Pebble face on the watch, then refresh watch settings to create a profile for it.")
                 .setPositiveButton("OK", null).show()
             return
         }
         choose("Apply to", targets, face) { target ->
-            val editing = draft != current()
-            face = target
-            refresh(if (editing) { draft } else { current() })
+            fun switchTarget(keepChanges: Boolean) {
+                face = target
+                refresh(if (keepChanges) draft else current())
+            }
+            if (face == target) return@choose
+            if (draft == current()) {
+                switchTarget(false)
+            } else {
+                picker = AlertDialog.Builder(requireContext())
+                    .setTitle("Move edits to ${targets.getValue(target)}?")
+                    .setMessage("Move your changes to the new preview, or discard them and load its saved style. Nothing changes on the watch until you tap Apply.")
+                    .setPositiveButton("Move edits") { _, _ -> switchTarget(true) }
+                    .setNegativeButton("Cancel", null)
+                    .setNeutralButton("Discard edits") { _, _ -> switchTarget(false) }
+                    .show()
+            }
         }
     }
 
     private fun choose(title: String, choices: Map<String, String>, selected: String, picked: (String) -> Unit) {
         val keys = choices.keys.toList()
-        AlertDialog.Builder(requireContext()).setTitle(title)
+        picker = AlertDialog.Builder(requireContext()).setTitle(title)
             .setSingleChoiceItems(choices.values.toTypedArray(), keys.indexOf(selected)) { dialog, index ->
                 dialog.dismiss()
                 picked(keys[index])

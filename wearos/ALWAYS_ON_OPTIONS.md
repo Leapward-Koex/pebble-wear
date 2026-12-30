@@ -1,19 +1,20 @@
 # Always-on display in Pebble Full
 
-On the phone, open **Settings → Watch behavior → Always-on display → Display mode**.
+On the phone, open **Watch → Display** and scroll to **Always-on display**.
 The selected watch stores its own preferences. Install the matching watch APK to
-enable these controls. The watch uses Minimal until you choose a different mode.
+enable these controls. The watch uses **Minimal clock** until you choose a different mode.
 
 | Mode | While the screen is dim | Firmware work for the display |
 | --- | --- | --- |
-| Minimal | A customisable clock on black, with optional date, battery and second time zone | Android draws the clock without requesting Pebble frames |
-| Pebble | The full Pebble image with reduced pixel intensity | Requests a fresh image on ambient entry and each minute |
-| Off | A black screen | No clock updates or Pebble frame requests |
+| Minimal clock | A customisable clock on black, with optional date, battery and second time zone | Android draws the clock without requesting Pebble frames |
+| Dimmed face | The full Pebble image with reduced pixel intensity | Requests a fresh image on ambient entry and each minute |
+| Blank | A black screen | No clock updates or Pebble frame requests |
 
 ## Customising Minimal
 
-Choose **Minimal → Customise clock** on the phone. Try a layout, font and colour
-in the round preview. Tap the preview to simulate a low-bit display. The preview
+Choose **Minimal clock → Customise clock** on the phone. Tap a layout or colour
+to preview it, then choose a font. Tap **Monochrome** or the preview to simulate
+a low-bit display. Tap **Show colour** to switch back. The preview
 uses phone time and a sample battery level of 78%. Choose **Apply** to save all
 changes to the selected watch. **Restore defaults** returns the preview to the
 original white Classic clock with light digits and the day and date below.
@@ -28,7 +29,7 @@ On older watch builds, the phone still offers the date and battery switches.
 | Watch battery | Off by default. Uses the Android battery percentage when available |
 | Second time zone | Off by default. Search for a city or choose UTC |
 
-Minimal follows the watch's locale, time zone and 12/24-hour setting. The
+The minimal clock follows the watch's locale, time zone and 12/24-hour setting. The
 second clock follows the selected location's daylight saving rules. Both
 clocks and the battery reading use the same system minute events. Changing
 the date, time, locale or time zone also refreshes the display. The extra
@@ -40,8 +41,8 @@ move the content and leave at least ten pixels around the edge. Otherwise,
 Pebble Full shifts the content slightly each minute.
 
 Wear OS controls brightness, screen timeout, wrist wake and touch wake. On a
-Galaxy Watch, set these under **Settings → Display**. Off blanks Pebble Full's
-ambient view and leaves system settings unchanged. The 60-second idle timer
+Galaxy Watch, open **Settings → Display** on the watch. Choosing **Blank** in
+the companion hides Pebble Full’s ambient view and leaves system settings unchanged. The 60-second idle timer
 can return the guest to its watch face but no longer dims or blanks the panel.
 Wear OS can still switch away from a foreground app under its own timeout policy.
 
@@ -75,43 +76,43 @@ the clock fills the gap.
 
 ## Power and background activity
 
-Minimal and Off can start in ambient mode without booting the emulator. Leaving
+**Minimal clock** and **Blank** can start in ambient mode without booting the emulator. Leaving
 the interactive display can still trigger the usual one-time return to the
 watch face. Alarm delivery, phone messages and background workers retain their
-own execution windows. Leave **Keep apps running with screen off** disabled if
-you want the emulator to sleep between events. Enabling that option keeps an
-ongoing session running independently of the display mode.
+own execution windows. In **Settings → Battery** on the phone, leave **Keep all
+apps running** off and **Keep selected apps running** empty to let the emulator
+sleep between events. Continuous sessions run independently of the display mode.
 
-In Pebble mode the watch requests one capture on entry, on each new minute
+With **Dimmed face**, the watch requests one capture on entry, on each new minute
 and when the system clock or locale changes. The guest processes its clock and timers, then acknowledges the
 frame request. Frame delivery is capped at 10 fps during a capture. The watch
 ends the capture after the image settles or after a 600 ms timeout. When the
 device is too hot, the last available image stays on screen. A delayed app may
-leave the image out of date. Switching to Minimal or Off cancels any pending
+leave the image out of date. Switching to **Minimal clock** or **Blank** cancels any pending
 ambient capture.
 
 ## Checking a build on a watch
 
 1. Start Pebble Full, choose the face you want and turn on system AOD.
-2. In Minimal, lower your wrist for several minutes. Check the time and change
+2. With **Minimal clock** selected, lower your wrist for several minutes. Check the time and change
    the layout, date and battery from the phone. Try a second time zone and
    check that both clocks advance together. Raise your wrist without
    touching the watch. Repeat using touch to wake and with a static watch face.
    Check that the face returns in each case and follows the watch's brightness
    settings under indoor and outdoor lighting.
-3. Switch to Pebble while the screen is dim. Confirm that the face appears
+3. Switch to **Dimmed face** while the screen is dim. Confirm that the face appears
    and updates. Raise your wrist without touching the watch and check that
-   the face returns to normal brightness. In both Minimal and Pebble, try
+   the face returns to normal brightness. In both clock modes, try
    raising just after dimming and again after several minutes. Lower your
    wrist each time and check that the selected ambient view returns.
-   Switch to Off and check that the display goes black.
+   Switch to **Blank** and check that the display goes black.
 4. Set a system timeout longer than 60 seconds if supported. Leave the watch
    awake on the launcher for over a minute. The display should stay interactive
    until the system changes state. Repeat with system AOD disabled.
 5. With a connected watch, inspect `adb shell dumpsys activity top` while the
    activity is visible. Look for the `aod` mode and `ambientCaptures` counter.
-   The counter should remain flat in Minimal and Off. Repeat the same test in
-   Pebble mode to confirm captures still work. The `Pebble display` line
+   The counter should remain flat in **Minimal clock** and **Blank**. Repeat the same test
+   with **Dimmed face** to confirm captures still work. The `Pebble display` line
    includes panel state, interactive status and frame generation.
 
 See [Wear OS ambient guidance](https://developer.android.com/training/wearables/always-on)

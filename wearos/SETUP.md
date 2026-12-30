@@ -2,6 +2,10 @@
 
 Download the matching watch and phone APKs from the [latest release](https://github.com/sidevesh/pebble-wear/releases/latest), or [build both from source](../docs/BUILD.md). The watch runs on supported ARM Wear OS devices based on Android 11 or later. The companion requires Android 9 or later, and Shizuku setup uses Android 11 or later.
 
+If you have a bundled phone APK, including a [Pebble Preview build](PREVIEW.md),
+install it on the phone first. Open **Watch → Install the watch app** to save
+the matching watch APK. See [watch installation and updates](WATCH_UPDATES.md).
+
 If you use a computer to install the apps, enable wireless debugging on the watch and USB or wireless debugging on the phone. Connect both devices with ADB and run these commands from the download folder. Get each serial from `adb devices`. For a local build, substitute the APK paths shown in the build guide.
 
 ```sh
@@ -13,7 +17,7 @@ Release APKs share a dedicated signing key. Switching from a development APK sig
 
 ## On the watch
 
-Open **Pebble Wear**. On watches with a **Default Home app** picker, you can make Pebble Wear your Home app.
+Open **Pebble Full** or **Pebble Preview**, depending on the build you installed. On watches with a **Default Home app** picker, you can make it your Home app.
 
 With virtual buttons enabled, turn the bezel or crown to scroll, press **Back** to go back, and tap the circle on the right to select. Swipe up from the bottom centre for **All apps** in either launch mode. In the guide, check **Don’t show again** and tap **OK** to hide it on future launches.
 
@@ -40,9 +44,9 @@ virtual buttons. A crown or bezel can also scroll the grid.
   may still be suggested. New installations start learning after the first
   successful launch. The watch stores scores locally and gives more weight to
   recent launches. It does not import Samsung’s history, folders or app order.
-- On the phone, open **Settings → Watch behavior → Wear OS apps**. Choose
-  **Classic list** to return to the labelled list or disable **Show frequently
-  used apps** to keep only pins above the full grid. Both choices pause learning.
+- On the phone, open **Watch → Controls & launcher**. Under **Wear OS apps**,
+  choose **List** to return to the labelled list. With **Grid** selected, turn
+  off **Show frequently used apps** to keep only pins above the full grid. Both choices pause learning.
   Backups include these settings. Pins and launch scores stay on the watch.
 
 With Samsung Recents available, hold the circles or tap the sliders at the start
@@ -53,7 +57,7 @@ its background worker.
 
 ### Touch only
 
-With Pebble Full build 22 or newer on both devices, open **Settings → Watch behavior → Touch only** on the phone. The watch saves this setting. It starts off to preserve controls for button-based apps and watches with a crown.
+With Pebble Full build 22 or newer on both devices, open **Watch → Controls & launcher → Touch only** on the phone. The watch saves this setting. It starts off to preserve controls for button-based apps and watches with a crown.
 
 | Input | Touch only enabled |
 | --- | --- |
@@ -64,25 +68,25 @@ With Pebble Full build 22 or newer on both devices, open **Settings → Watch be
 | Short press of Home | Goes back if the watch forwards the button or relaunches Pebble Full as Home while it is already active. |
 | Crown or touch bezel | Ignored in the Pebble display. |
 
-In build 27, assign each two-finger swipe in **Settings → Watch behavior**. Choose the Wear OS app list, Pebble menu, a hold of any Pebble button or no action. Pebble actions require a recognised watchface. The app list also opens inside Pebble apps. Keep it assigned to one swipe if you want access to **Quick controls** in Touch only.
+On build 27 or newer, select **Touch only** to see **Two-finger gestures**. Tap **Swipe up** or **Swipe down** to assign a shortcut. Choose the Wear OS app list, Pebble menu, a hold of any Pebble button or no action. Pebble actions require a recognised watchface. The app list also opens inside Pebble apps. Keep it assigned to one swipe if you want access to **Quick controls** in Touch only.
 
-The virtual buttons and their touch targets disappear. To use a Pebble app that needs Up, Select or Down, turn **Touch only** off on the phone. Wear OS can reserve hardware shortcuts, including Home.
+The virtual buttons and their touch targets disappear. To use a Pebble app that needs Up, Select or Down, select **Virtual buttons** on the phone. Wear OS can reserve hardware shortcuts, including Home.
 
 ## On the phone
 
-1. Ensure the phone and watch are paired in Wear OS. Open Pebble Wear on both devices.
-2. In the phone companion, choose your watch and turn on the connection.
-3. Tap **Connect with Shizuku** or **Use a computer** and follow the [official app setup](MOBILE_SETUP.md) to install Pebble watchfaces and apps.
+1. Pair the phone and watch in Wear OS. Open the companion on both devices.
+2. On the phone’s **Watch** tab, tap **Find my watch**. Choose your watch if several appear, then tap **Turn on connection**.
+3. Follow the [official app setup](MOBILE_SETUP.md) to install Pebble watchfaces and apps. You can add the watch with **Connect with Shizuku** or **Use a computer**.
 
-For bundled Pebble Full builds, see [updating the watch from the phone](WATCH_UPDATES.md).
+For bundled Pebble Full builds, see [installing or updating the watch from the phone](WATCH_UPDATES.md).
 
-For optional health history, choose **Health** and grant the Health Connect permissions you want. See [which health data is shared](HEALTH_MAPPING.md).
+For optional health history, choose **Health → Allow health access**. Grant the Health Connect permissions you want, then choose one source if prompted. Use **Health → Data & privacy** to review access or clear shared data. See [which health data is shared](HEALTH_MAPPING.md).
 
-You can review watch access under **Settings → Watch behavior → Watch permissions**. The default mode returns to the watch face and parks PebbleOS during sleep. **Keep apps running with screen off** keeps the guest active for longer-running timers and demos. See [sleep and timers](SESSION_EXECUTION.md).
+To review watch permissions, choose **Settings → Permissions & recovery → Review on watch**. The default mode returns to the watch face and parks PebbleOS during sleep. In **Settings → Battery**, use **Keep selected apps running** for individual timers or **Keep all apps running** for a continuous session. See [sleep and timers](SESSION_EXECUTION.md).
 
 ## Notifications
 
-After updating both apps, open **Settings → Notifications** in the phone companion.
+After updating both apps, open **Watch → Notifications** in the phone companion.
 **PebbleOS** is the default. To get one watch alert for each message, start with one app.
 
 1. Leave its phone notifications on. Enable forwarding for that app in the official Pebble app.
@@ -122,17 +126,19 @@ Wear OS controls other apps’ native alerts. Calls, alarms and other Pebble tra
 This optional phone helper uses the English menus in Galaxy Wearable and Galaxy Watch7 Manager.
 It works on the **active watch in Galaxy Wearable**. Check that the Watch7 is selected there
 before every run. Keep phone notifications and official Pebble forwarding enabled.
+Only turn off mirroring for apps using PebbleOS delivery and vibration. Keep it on
+for Wear OS delivery, Hybrid mode or Wear OS vibration.
 
 1. On Android 11 or newer, start Shizuku 13 or later with wireless debugging on the phone.
    This feature requires shell mode and refuses root mode. It is separate from watch registration.
-2. In the phone companion, open **Settings → Notifications → Phone setup → Galaxy Watch7 mirroring**.
+2. In the phone companion, open **Watch → Notifications → Galaxy Watch7 mirroring**.
    Allow Shizuku access if prompted. **Choose apps** lists unique names from your phone launcher.
    Choose one app already forwarding to PebbleOS for your first test.
 3. Select **Check switches** and review the app name and package. Tap **Start**. The helper opens
    Galaxy Wearable, looks for **Watch settings → Notifications → App notifications**, and scrolls
    through the visible list. Open this page yourself if the helper pauses. Keep the phone unlocked.
-   Return to Pebble to see the result. This check leaves switches unchanged.
-4. If the app shows **On**, use **Turn off mirroring** and confirm the selection. Send a real message
+   Return to the companion to see the result. This check leaves switches unchanged.
+4. If the app shows **On** and you want PebbleOS to handle it, use **Turn off mirroring** and confirm the selection. Send a real message
    to test. The demo button tests Pebble delivery independently of Samsung mirroring.
 5. Use **Restore mirroring** to re-enable switches that the helper verified it turned off.
    Previously disabled switches stay off. If a change is unconfirmed, inspect the switch manually.
@@ -149,9 +155,8 @@ The helper runs only after confirmation. It cannot automatically detect later ch
 
 ## Adaptive motion
 
-Build 33 turns on **Settings → Watch behavior → Battery & performance →
-Adaptive motion** by default. When a Pebble app only requests shake or
-double-tap gestures, the watch detects them locally and forwards each
+In **Settings → Battery**, **Adaptive motion** is on by default from build 33.
+When a Pebble app only requests shake or double-tap gestures, the watch detects them locally and forwards each
 gesture immediately. It also sends about two samples per second to keep
 the last reading available to PebbleOS. Apps that request a raw stream or
 an on-demand reading still receive full-rate samples for those requests.
@@ -165,7 +170,7 @@ watch without restarting Pebble.
 ### Everyday use
 
 Open **Settings → Battery diagnostics** on the phone after using the watch
-normally. Choose **Refresh usage** to get a new reading. The hourly estimate
+normally. Under **Usage**, tap **Refresh usage** to get a new reading. The hourly estimate
 needs at least 30 minutes of observed time off the charger and includes
 everything running on the watch. Short windows are sensitive to rounding
 because Wear OS reports whole battery percentages.
@@ -184,8 +189,8 @@ reading. Time between that reading and the next session is left out.
 ### Automatic motion test
 
 With build 32 or later on both devices, open the Pebble watchface you want
-to measure. On the phone, choose **Settings → Battery diagnostics → Start
-A/B/C motion test**. Leave the phone on this page and keep the watch face
+to measure. On the phone, open **Settings → Battery diagnostics → Tests**.
+Tap **Start A/B/C motion test**. Leave the phone on this page and keep the watch face
 up and still for about a minute. The watch requests that the screen stay
 awake and times three 15-second intervals, with a short pause between them.
 
@@ -201,10 +206,10 @@ the phone disappears, the watch stops the test after 13 seconds without a
 status request. No motion settings are saved.
 
 To compare forwarding modes, run the test once with **Adaptive motion**
-on and once with it off. Compare phase A across the two reports using
-**Saved tests → Compare with**. Changing the setting during a test cancels it.
+on and once with it off. Under **Results**, choose **Compare with another test**
+and compare phase A across the two reports. Changing the setting during a test cancels it.
 
-**Copy report** includes all three phases. A → B shows the CPU change when
+**View report → Copy report** includes all three phases. A → B shows the CPU change when
 forwarding stops. B → C shows the additional change when sampling stops.
 Check the callback and forwarded sample counts before interpreting either
 change. The Android figure covers the watch app and its firmware service.
@@ -214,12 +219,13 @@ These short measurements cannot predict hours of battery life.
 ### Single timed tests
 
 With build 26 or later on both devices, open the Pebble face on your watch.
-On the phone, open **Settings → Battery diagnostics**. Choose 10, 30 or 60
-seconds and tap **Start timed test**. Leave the watch awake and the phone on the
+On the phone, open **Settings → Battery diagnostics → Tests**. Under
+**Test duration**, choose 10, 30 or 60 seconds and tap **Start timed test**. Leave the watch awake and the phone on the
 test screen. Run once with the watchface untouched, then again while scrolling
 through menus. Build 27 saves the last ten successful reports per watch on the
-phone. Use **Saved tests** to select a run and **Compare with** to view two
-runs side by side. **Copy both reports** puts both on the clipboard.
+phone. Under **Results**, use **Saved tests** to select a run and **Compare
+with another test** to select a second run. Open **View comparison** to see
+both reports side by side. Tap **Copy both** to put them on the clipboard.
 Cancelling a new test or losing the watch connection leaves earlier reports intact.
 
 The phone reads watch counters at the start and end. It does not wake a parked

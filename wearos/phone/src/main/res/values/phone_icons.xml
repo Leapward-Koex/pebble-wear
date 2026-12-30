@@ -1,0 +1,5 @@
+<resources>
+    <item type="drawable" name="ic_watch">@drawable/nav_watch</item>
+    <item type="drawable" name="ic_heart">@drawable/nav_health</item>
+    <item type="drawable" name="ic_settings">@drawable/nav_settings</item>
+</resources>

@@ -6,6 +6,17 @@ phone disconnected. Health Connect is an optional import for provider history,
 including past sleep sessions, workout records and additional measurements. The
 provider decides which records it writes and at what granularity.
 
+On the phone, open **Health → Allow health access**. Choose the measurements
+to share and select one source if prompted. Use **Data source** to switch
+providers, **Sync history now** for a manual import, or **Background sync**
+to allow periodic imports. Paired watches running this app can receive up
+to 30 days of history.
+
+Under **Health → Data & privacy**, use **Health Connect settings** to review
+or revoke access. **Clear imported history** removes the shared copy until
+the next sync. **Clear watch measurements** clears local measurements on the
+selected watch. Your original records stay in the source app.
+
 Already imported: selected-provider daily steps/distance/energy, historical BPM,
 measured sleeping intervals/stages and walking/running sessions. Local passive
 watch totals/BPM have priority over corresponding phone imports.

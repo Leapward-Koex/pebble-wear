@@ -8,7 +8,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
-import android.view.Gravity
 import android.view.View
 import android.widget.*
 import androidx.core.widget.doAfterTextChanged
@@ -40,17 +39,17 @@ class GalaxySetupActivity : FragmentActivity() {
     private val history by lazy { getSharedPreferences("galaxy-mirroring", 0) }
     private lateinit var node: String
     private lateinit var body: LinearLayout
+    private lateinit var scroll: ScrollView
     private var apps: List<App>? = null
     private var selected = listOf<App>()
     private var busy = false
     private var task: Job? = null
     private var message = ""
     private var details = ""
+    private var diagnostics = ""
     private val permission = Shizuku.OnRequestPermissionResultListener { code, result ->
         if (code == REQUEST) {
-            message = if (result == PackageManager.PERMISSION_GRANTED) "Shizuku access granted."
-                else "Access denied. Allow this app in Shizuku under Authorized applications."
-            render()
+            report(if (result == PackageManager.PERMISSION_GRANTED) "" else "Shizuku access denied.")
         }
     }
     private val refresh = Shizuku.OnBinderReceivedListener { render() }
@@ -60,19 +59,10 @@ class GalaxySetupActivity : FragmentActivity() {
         super.onCreate(state)
         node = bridge.getString("watch", null).orEmpty()
         val root = Ui.column(this).apply { setBackgroundColor(getColor(PAPER)) }
-        val back = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(context, 16), dp(context, 6), dp(context, 16), dp(context, 6))
-            addView(icon(context, R.drawable.arrow_back, FOREST).apply {
-                val inset = dp(context, 11)
-                setPadding(inset, inset, inset, inset)
-            }, LinearLayout.LayoutParams(dp(context, 44), dp(context, 44)))
-            addView(title(context, "Notifications", 18, INK))
-            setOnClickListener { finish() }
-        }
-        root.addView(back)
+        root.addView(toolbar(this, "Galaxy Watch7 mirroring") { finish() })
         body = Ui.column(this).apply { setPadding(dp(context, 20), dp(context, 10), dp(context, 20), dp(context, 24)) }
-        root.addView(ScrollView(this).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        scroll = ScrollView(this).apply { addView(body) }
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
         Ui.insets(this, root)
         Shizuku.addRequestPermissionResultListener(permission)
@@ -82,6 +72,7 @@ class GalaxySetupActivity : FragmentActivity() {
             message = if (state.getBoolean("busy")) "Setup interrupted. Check the switches in Galaxy Wearable."
                 else state.getString("message").orEmpty()
             details = state.getString("details").orEmpty()
+            diagnostics = state.getString("diagnostics").orEmpty()
         }
         lifecycleScope.launch {
             apps = withContext(Dispatchers.IO) { launchers() }
@@ -96,6 +87,7 @@ class GalaxySetupActivity : FragmentActivity() {
         outState.putStringArrayList("selected", ArrayList(selected.map { it.pkg }))
         outState.putString("message", message)
         outState.putString("details", details)
+        outState.putString("diagnostics", diagnostics)
         outState.putBoolean("busy", busy)
         super.onSaveInstanceState(outState)
     }
@@ -128,25 +120,31 @@ class GalaxySetupActivity : FragmentActivity() {
     private fun saved(app: App) = history.getString(ledgerKey(app), null) == app.label
     private fun sameWatch() = node.isNotEmpty() && node == bridge.getString("watch", null)
 
-    private fun action(label: String, primary: Boolean = false, enabled: Boolean = true, click: () -> Unit) {
+    private fun action(label: String, primary: Boolean = false, click: () -> Unit) {
         val btn = button(this, label, if (primary) FOREST else SURFACE, if (primary) ON_PRIMARY else FOREST,
             if (primary) 0 else LINE, click)
-        btn.isEnabled = enabled
-        btn.alpha = if (enabled) 1f else .5f
         add(body, btn, 10)
     }
 
     private fun render() {
         if (isDestroyed || isFinishing) return
         body.removeAllViews()
-        add(body, title(this, "Galaxy Watch7", 33, INK), 4)
-        add(body, text(this, "Notification mirroring  ·  Experimental", 16, FOREST), 16)
         if (message.isNotEmpty()) {
-            val notice = panel(this, MINT, 16, 15)
+            val notice = panel(this, MINT, 18, 16)
             add(notice, title(this, message, 16, INK), 0)
-            if (details.isNotEmpty()) add(notice, text(this, "\n$details", 14, INK), 0)
+            if (details.isNotEmpty()) {
+                Ui.gap(notice, 8)
+                add(notice, text(this, details, 15, INK), 0)
+            }
+            if (diagnostics.isNotEmpty()) {
+                Ui.gap(notice, 8)
+                add(notice, button(this, "Show technical details", SURFACE, FOREST, 0) {
+                    AlertDialog.Builder(this).setTitle("Last screen detected").setMessage(diagnostics)
+                        .setPositiveButton("Done", null).show()
+                }, 0)
+            }
             notice.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            add(body, notice, 14)
+            add(body, notice, 16)
         }
         if (busy) {
             action("Stop setup") { task?.cancel() }
@@ -156,70 +154,103 @@ class GalaxySetupActivity : FragmentActivity() {
             add(body, text(this, "Select your watch in Pebble and reopen this page.", 16, INK), 12)
             return
         }
-        val guide = panel(this, SURFACE, 18, 16)
-        add(guide, title(this, "Keep one alert per message", 17, INK), 6)
-        add(guide, text(this, "Choose apps already forwarded by Pebble. Shizuku can turn off their Galaxy Wearable switches while leaving phone alerts on.", 15, INK), 10)
-        add(guide, text(this, "First select your Watch7 in Galaxy Wearable. The helper uses the active watch and English menus.", 14, MUTED), 0)
-        add(body, guide, 14)
-        val ready = GalaxyClient.ready()
-        if (ready) {
-            add(body, title(this, "Shizuku connected  ·  No root", 15, FOREST), 10)
-        } else {
-            val version = ShizukuRegistration.version()
-            val ask = version >= 13 && runCatching { Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED &&
-                !Shizuku.shouldShowRequestPermissionRationale() }.getOrDefault(false)
-            val hint = when {
-                Build.VERSION.SDK_INT < 30 -> "This helper needs Android 11 or newer."
-                version == 0 -> "Start Shizuku on this phone using wireless debugging."
-                version < 13 -> "Update Shizuku to version 13 or later."
-                ask -> "Allow Shizuku access to inspect the switches you choose."
-                runCatching { Shizuku.getUid() == Process.ROOT_UID }.getOrDefault(false) -> "Restart Shizuku with wireless debugging. Root mode is disabled here."
-                else -> "In Shizuku, open Authorized applications and allow this app."
-            }
-            add(body, text(this, hint, 15, INK), 8)
-            if (ask && Build.VERSION.SDK_INT >= 30) {
-                action("Allow Shizuku access", true) {
-                    runCatching { Shizuku.requestPermission(REQUEST) }.onFailure { report("Couldn’t request access. Open Shizuku and try again.") }
-                }
-            } else if (Build.VERSION.SDK_INT >= 30) {
-                val launch = packageManager.getLaunchIntentForPackage(ShizukuRegistration.MANAGER_PACKAGE)
-                action(if (launch == null) "Get Shizuku" else "Open Shizuku", true) {
-                    open(launch ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/")))
-                }
-            }
-        }
-        val selection = selected.joinToString { it.label }.ifEmpty { "Start with one app that gives you two alerts." }
-        add(body, row(this, "Choose apps", selection) { choose() }, 12)
-        val enabled = ready && selected.isNotEmpty()
-        action("Check switches", true, enabled) { review(Mode.CHECK, selected) }
-        action("Turn off mirroring", enabled = enabled) { review(Mode.DISABLE, selected) }
-        val restore = apps.orEmpty().filter(::saved)
-        if (restore.isNotEmpty()) {
-            add(body, title(this, "Changed by Pebble", 17, INK), 4)
-            add(body, text(this, restore.joinToString { it.label }, 15, MUTED), 8)
-            action("Restore mirroring", enabled = ready) { choose(restore) }
-        }
-        add(body, row(this, "Open Galaxy Wearable", "Watch settings → Notifications → App notifications") {
+        add(body, text(this, "Keep phone notifications on. Only turn off mirroring for apps that use PebbleOS for both alerts and vibration.", 16, INK), 14)
+        add(body, item(this, R.drawable.ic_watch, "Open Galaxy Wearable",
+            "Watch settings → Notifications → App notifications") {
             open(packageManager.getLaunchIntentForPackage(WEARABLE))
-        }, 8)
+        }, 24)
+
+        add(body, title(this, "Shizuku helper · Experimental", 17, INK).apply { isAccessibilityHeading = true }, 6)
+        add(body, text(this, "Check or change switches for the active watch. Select your Watch7 in Galaxy Wearable and use English menus.", 15, MUTED), 12)
+        val restore = apps.orEmpty().filter(::saved)
+        if (apps == null) {
+            add(body, text(this, "Loading apps…", 15, MUTED), 8)
+            return
+        }
+        val ready = GalaxyClient.ready()
+        val actions = group(this)
+        fun names(list: List<App>) = list.joinToString(limit = 3, truncated = "+${list.size - 3} more") { it.label }
+        val selection = names(selected).ifEmpty { "Start with one app that sends duplicate alerts" }
+        join(actions, item(this, R.drawable.ic_apps, "Choose apps", selection) { choose() })
+        if (ready && restore.isNotEmpty()) {
+            join(actions, item(this, R.drawable.ic_refresh, "Restore mirroring", "Changed by Pebble · ${names(restore)}") { choose(restore) })
+        }
+        add(body, actions, 14)
+        if (!ready) {
+            access()
+            if (restore.isNotEmpty()) {
+                add(body, text(this, "Reconnect Shizuku to restore switches changed by Pebble.", 14, MUTED), 8)
+            }
+            return
+        }
+        if (selected.isNotEmpty()) {
+            action("Check switches", true) { review(Mode.CHECK, selected) }
+            action("Turn off mirroring") { review(Mode.DISABLE, selected) }
+        }
+        add(body, text(this, "Shizuku connected. You can stop it after setup.", 14, MUTED), 8)
+    }
+
+    private fun access() {
+        if (Build.VERSION.SDK_INT < 30) {
+            add(body, text(this, "The helper needs Android 11 or newer. Use Galaxy Wearable to change switches manually.", 15, INK), 8)
+            return
+        }
+        val version = ShizukuRegistration.version()
+        val ask = version >= ShizukuRegistration.MIN_VERSION &&
+            runCatching { Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED &&
+                !Shizuku.shouldShowRequestPermissionRationale() }.getOrDefault(false)
+        val hint = when {
+            version == 0 -> "Start Shizuku using wireless debugging, then return here."
+            version < ShizukuRegistration.MIN_VERSION -> "Update Shizuku to version 13 or later, then start it."
+            ask -> "Allow Shizuku access to read the visible controls in Galaxy Wearable. You’ll review each action first."
+            runCatching { Shizuku.getUid() == Process.ROOT_UID }.getOrDefault(false) ->
+                "Root mode is unsupported. Restart Shizuku using wireless debugging."
+            else -> "In Shizuku, open Authorized applications and allow this app."
+        }
+        add(body, text(this, hint, 15, INK), 12)
+        if (ask) {
+            action("Allow Shizuku access", true) {
+                runCatching { Shizuku.requestPermission(REQUEST) }
+                    .onFailure { report("Couldn’t request access. Open Shizuku and try again.") }
+            }
+        } else {
+            val launch = packageManager.getLaunchIntentForPackage(ShizukuRegistration.MANAGER_PACKAGE)
+            val update = version in 1 until ShizukuRegistration.MIN_VERSION
+            if (update || launch == null) {
+                action(if (update) "Update Shizuku" else "Get Shizuku", true) {
+                    open(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/")))
+                }
+            } else {
+                action("Open Shizuku", true) { open(launch) }
+            }
+        }
     }
 
     private fun choose(restore: List<App>? = null) {
         val choices = restore ?: apps ?: return report("Loading phone apps. Try again shortly.")
+        if (choices.isEmpty()) return report("No apps with unique names found. Use Galaxy Wearable to check directly.")
         val picked = if (restore == null) selected.toMutableSet() else restore.take(GalaxyRun.LIMIT).toMutableSet()
         val column = Ui.column(this)
         val inset = dp(this, 20)
         column.setPadding(inset, 0, inset, 0)
-        val search = EditText(this).apply { hint = "Search apps"; setSingleLine() }
+        val search = EditText(this).apply {
+            hint = "Search apps"
+            setSingleLine()
+        }
         add(column, search, 8)
         val count = text(this, "", 14, MUTED)
         add(column, count, 6)
         val items = ListView(this).apply { choiceMode = ListView.CHOICE_MODE_MULTIPLE }
-        column.addView(items, LinearLayout.LayoutParams(-1, dp(this, 310)))
+        val height = (resources.configuration.screenHeightDp * 0.42f).toInt().coerceAtMost(360)
+        column.addView(items, LinearLayout.LayoutParams(-1, dp(this, height), 1f))
         val dialog = AlertDialog.Builder(this).setTitle(if (restore == null) "Choose apps" else "Restore apps")
             .setView(column).setNegativeButton("Cancel", null).setPositiveButton(if (restore == null) "Save" else "Review", null).show()
         fun update() {
-            count.text = "${picked.size} of ${GalaxyRun.LIMIT} selected · Only unique app names"
+            count.text = when {
+                items.count == 0 -> "No matches. Only unique app names are shown."
+                picked.size == GalaxyRun.LIMIT -> "Limit reached. Deselect an app to add another."
+                else -> "${picked.size} of ${GalaxyRun.LIMIT} selected · Only unique app names"
+            }
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = picked.isNotEmpty() || restore == null
         }
         fun filter(value: String) {
@@ -249,26 +280,38 @@ class GalaxySetupActivity : FragmentActivity() {
 
     private fun review(mode: Mode, targets: List<App>) {
         if (busy || targets.isEmpty()) return
-        val title = when (mode) {
+        val heading = when (mode) {
             Mode.CHECK -> "Check switches"
             Mode.DISABLE -> "Turn off mirroring"
             Mode.RESTORE -> "Restore mirroring"
         }
         val description = when (mode) {
             Mode.CHECK -> "Read only. No switches will change."
-            Mode.DISABLE -> "Turn off only the listed apps for the active watch. Confirm Pebble already forwards them."
-            Mode.RESTORE -> "Turn these Galaxy Wearable switches back on."
+            Mode.DISABLE -> "Check that Pebble forwards these apps. Keep mirroring on for Wear OS delivery, Hybrid or Wear OS vibration, or you may miss alerts."
+            Mode.RESTORE -> "Turn these Galaxy Wearable switches back on. If Pebble still forwards the same alerts, you may see duplicates."
         }
-        val names = targets.joinToString("\n") { "• ${it.label}  (${it.pkg})" }
-        AlertDialog.Builder(this).setTitle("$title?")
-            .setMessage("$description\n\n$names\n\nShizuku will read Galaxy Wearable’s visible controls for up to a minute. If needed, open Watch settings → Notifications → App notifications. Leave the screen unlocked. Return here for results or leave Galaxy Wearable to stop.")
+        val content = Ui.column(this)
+        val inset = dp(this, 22)
+        content.setPadding(inset, 0, inset, 0)
+        add(content, title(this, "Check your Watch7 is active in Galaxy Wearable.", 15, INK), 8)
+        add(content, text(this, description, 16, INK), 14)
+        for (target in targets) {
+            add(content, title(this, target.label, 16, INK), 0)
+            add(content, text(this, target.pkg, 13, MUTED), 10)
+        }
+        add(content, text(this, "Shizuku reads visible controls for up to a minute. Keep your phone unlocked. If needed, open Watch settings → Notifications → App notifications.", 14, MUTED), 8)
+        add(content, text(this, "Leave Galaxy Wearable to stop. Return here for results.", 14, MUTED), 0)
+        AlertDialog.Builder(this).setTitle("$heading?")
+            .setView(ScrollView(this).apply { addView(content) })
             .setNegativeButton("Cancel", null).setPositiveButton("Start") { _, _ -> begin(mode, targets) }.show()
     }
 
     private fun report(text: String, detail: String = "") {
         message = text
         details = detail
+        diagnostics = ""
         render()
+        scroll.scrollTo(0, 0)
     }
 
     private fun open(intent: Intent?): Boolean {
@@ -318,6 +361,7 @@ class GalaxySetupActivity : FragmentActivity() {
                 busy = false
                 if (!isDestroyed && !isFinishing) {
                     render()
+                    scroll.scrollTo(0, 0)
                     if (launched) Toast.makeText(this@GalaxySetupActivity, "Return to Pebble to review mirroring results.", Toast.LENGTH_LONG).show()
                 }
             }
@@ -373,7 +417,7 @@ class GalaxySetupActivity : FragmentActivity() {
                 "AMBIGUOUS" -> "Multiple or unclear controls"
                 else -> "Unrecognised screen"
             }
-            details += "\n$screen · $last\n${reply.getInt("switches")} switches · ${reply.getInt("scrolls")} scrolls"
+            diagnostics = "$screen · $last\n${reply.getInt("switches")} switches · ${reply.getInt("scrolls")} scrolls"
         }
         return stop != Stop.RUNNING
     }

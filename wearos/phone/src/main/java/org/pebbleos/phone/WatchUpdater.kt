@@ -198,7 +198,7 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
                         notice = when {
                             staged && command == WatchOptions.REVIEW_UPDATE -> "Wake your watch and open Pebble Full to review the update."
                             staged -> "Update transferred. Confirm installation on your watch."
-                            interrupted -> "The transfer was interrupted. Tap Update watch to resume."
+                            interrupted -> "The transfer was interrupted. Tap Resume update to continue."
                             else -> ""
                         }
                     )
@@ -277,7 +277,7 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
 
     private fun interrupted(reason: String) {
         current.value = current.value.copy(progress = null, interrupted = true,
-            notice = "$reason Reconnect and tap Update watch to retry. The transfer can resume from the last saved byte.")
+            notice = "$reason Reconnect to resume from the last saved byte.")
     }
 
     fun cancel() {

@@ -1,14 +1,34 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="120dp" android:height="134dp" android:viewportWidth="120" android:viewportHeight="134">
-    <path android:fillColor="#235346" android:pathData="M60,12a54,54 0,1 0,0 108a54,54 0,1 0,0 -108z" />
-    <path android:fillColor="#00000000" android:strokeWidth="1" android:strokeColor="#3C685B"
-        android:pathData="M60,19a47,47 0,1 0,0 94a47,47 0,1 0,0 -94z" />
-    <group android:pivotX="60" android:pivotY="66" android:rotation="-12">
-        <path android:fillColor="#79AF9E" android:pathData="M48,9h24l5,33H43zM43,90h34l-5,33H48z" />
-        <path android:fillColor="#568D7D" android:pathData="M49,19h22v2.5H49zM49,26h22v2.5H49zM49,104h22v2.5H49zM49,111h22v2.5H49z" />
-        <path android:fillColor="#102D26" android:pathData="M62,35a35,35 0,1 0,0 70a35,35 0,1 0,0 -70z" />
-        <path android:fillColor="#D8FFD5" android:pathData="M92,58h7a3,3 0,0 1,3 3v7a3,3 0,0 1,-3 3h-7zM60,31a35,35 0,1 0,0 70a35,35 0,1 0,0 -70z" />
-        <path android:fillColor="#153D34" android:pathData="M60,38a28,28 0,1 0,0 56a28,28 0,1 0,0 -56z" />
-        <path android:fillColor="#D8FFD5" android:pathData="M56,49h7v14h14v7H56z" />
+    android:width="72dp" android:height="144dp" android:viewportWidth="160" android:viewportHeight="320">
+    <group android:translateY="52" android:pivotX="80" android:pivotY="108" android:rotation="12">
+        <!-- Ribbed sport strap and the two side keys. -->
+        <path android:fillColor="#C94212" android:pathData="M40,-75h80v366H40z"/>
+        <path android:fillColor="#FF6B2C" android:pathData="M44,-75h72v366H44z"/>
+        <path android:fillColor="#FF874A" android:pathData="M47,-75h3v366h-3zM110,-75h3v366h-3z"/>
+        <path android:strokeColor="#E84E13" android:strokeWidth="2" android:pathData="M55,-75V291M60,-75V291M65,-75V291M70,-75V291M75,-75V291M80,-75V291M85,-75V291M90,-75V291M95,-75V291M100,-75V291M105,-75V291"/>
+        <path android:fillColor="#6A6E75" android:pathData="M132,72h13q4,0 4,4v11q0,4 -4,4h-13zM132,125h13q4,0 4,4v11q0,4 -4,4h-13z"/>
+        <path android:fillColor="#FF7945" android:pathData="M145,73h2v17h-2z"/>
+        <path android:fillColor="#4E535A" android:pathData="M80,39a69,69 0,1 1 0,138a69,69 0,1 1 0,-138"/>
+        <path android:fillColor="#959BA3" android:pathData="M80,39a69,69 0,0 0 -48,118L130,61Q110,39 80,39z"/>
+        <path android:fillColor="#111316" android:pathData="M80,42a66,66 0,1 1 0,132a66,66 0,1 1 0,-132"/>
+        <path android:strokeColor="#3C424C" android:strokeWidth="1" android:fillColor="#08131C" android:pathData="M80,47a61,61 0,1 1 0,122a61,61 0,1 1 0,-122"/>
+        <group>
+            <clip-path android:pathData="M80,48a60,60 0,1 1 0,120a60,60 0,1 1 0,-120"/>
+            <!-- Pixel mountains at sunset. -->
+            <path android:fillColor="#152331" android:pathData="M20,48h120v120H20z"/>
+            <path android:fillColor="#425172" android:pathData="M20,102h120v66H20z"/>
+            <path android:fillColor="#ED7050" android:pathData="M20,115h120v53H20z"/>
+            <path android:fillColor="#FFA45B" android:pathData="M20,122h120v46H20z"/>
+            <path android:fillColor="#FFDF93" android:pathData="M87,106h14v3h4v4h3v15H80v-15h3v-4h4z"/>
+            <path android:fillColor="#8B4451" android:pathData="M20,121h11v-6h4v-4h5v4h4v4h4v3h5v3h5v3h19v-3h12v4h12v-4h4v-5h8v-5h5v-4h5v-4h6v4h11v57H20z"/>
+            <path android:fillColor="#303351" android:pathData="M20,109h6v4h4v6h4v4h7v4h6v4h8v4h17v-3h5v-3h5v-3h6v3h10v3h14v-6h10v-4h6v-5h7v-5h5v56H20z"/>
+            <path android:fillColor="#101820" android:pathData="M20,128h14v5h11v5h7v4h23v4h18v-4h11v-5h6v-5h7v-7h6v-4h6v4h6v4h5v39H20z"/>
+            <path android:fillColor="#E0EFFF" android:pathData="M57,60h2v2h-2zM77,66h2v2h-2zM101,57h2v2h-2zM36,73h2v2h-2zM125,70h2v2h-2zM107,101h2v2h-2zM65,107h2v2h-2z"/>
+            <!-- 10:08 in a 5 x 7 bitmap alphabet. -->
+            <group android:translateX="-6" android:translateY="-3">
+            <path android:fillColor="#FFF9EE" android:fillType="evenOdd" android:pathData="M39,79h4v-4h8v24h4v4H39v-4h4V83h-4zM63,75h12v4h4v20h-4v4H63v-4h-4V79h4zM67,79h4v20h-4zM83,81h4v5h-4zM83,93h4v5h-4zM95,75h12v4h4v20h-4v4H95v-4h-4V79h4zM99,79h4v20h-4zM119,75h12v4h4v8h-4v4h4v8h-4v4h-12v-4h-4v-8h4v-4h-4v-8h4zM123,79h4v8h-4zM123,91h4v8h-4z"
+                />
+            </group>
+        </group>
     </group>
 </vector>

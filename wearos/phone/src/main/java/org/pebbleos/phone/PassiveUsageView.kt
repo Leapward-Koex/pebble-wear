@@ -3,6 +3,7 @@ package org.pebbleos.phone
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.Toast
 import org.pebbleos.phone.PhoneUi.*
@@ -13,12 +14,16 @@ internal class PassiveUsageView(private val body: LinearLayout, private val diag
     fun show(state: UsageState) {
         val report = state.report
         if (report != null) {
-            val summary = panel(context, MINT, 23, 18)
-            add(summary, title(context, "Whole-watch battery use", 15, FOREST), 6)
-            add(summary, title(context, report.rate, 24, INK), 6)
-            add(summary, text(context, report.summary, 15, INK), 4)
+            val summary = panel(context, HERO, 22, 18)
+            val heading = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+            heading.addView(icon(context, R.drawable.ic_battery, LIME),
+                LinearLayout.LayoutParams(dp(context, 22), dp(context, 22)).apply { marginEnd = dp(context, 8) })
+            heading.addView(title(context, "Watch battery", 16, LIME))
+            add(summary, heading, 6)
+            add(summary, title(context, report.rate, 28, HERO_INK), 6)
+            add(summary, text(context, report.summary, 15, HERO_INK), 4)
             if (report.hasSamples) {
-                add(summary, text(context, report.background, 15, INK), 0)
+                add(summary, text(context, "Includes all apps during the time measured.", 14, HERO_DETAIL), 0)
             }
             add(body, summary, 10)
         }
@@ -30,7 +35,7 @@ internal class PassiveUsageView(private val body: LinearLayout, private val diag
             add(body, text(context, state.error, 15, MUTED), 8)
         }
         if (report?.hasSamples == true) {
-            add(body, PhoneUi.row(context, "Usage breakdown", "Display, QEMU wakes, latency and frames") {
+            add(body, row(context, "Usage breakdown", report.background) {
                 details(report)
             }, 8)
         }
@@ -50,7 +55,7 @@ internal class PassiveUsageView(private val body: LinearLayout, private val diag
             .setNeutralButton("Reset") { _, _ ->
                 AlertDialog.Builder(context)
                     .setTitle("Reset watch usage?")
-                    .setMessage("This clears the watch’s usage counters. Saved timed tests stay on your phone.")
+                    .setMessage("This clears usage counters on the watch. Saved test reports stay on your phone.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Reset") { _, _ -> diagnostics.refreshUsage(reset = true) }
                     .show()

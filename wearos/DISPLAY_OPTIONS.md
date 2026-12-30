@@ -1,16 +1,16 @@
 # Interactive display in Pebble Full
 
-In the phone companion, choose a watch and open **Settings → Watch behavior → Display appearance**.
+In the phone companion, select your watch and open **Watch → Display → Preview & edit appearance**.
 The watch saves each choice locally. The defaults are **Direct · Area**, **Paper** and **6% grid line thickness** with **Charcoal** at **100% opacity**.
 Changing one setting leaves the other settings, frame rate and [always-on mode](ALWAYS_ON_OPTIONS.md) intact.
 
 ## Preview and presets
 
-Open **Preview & presets** to try different styles on a sample 180 px watch face at your watch's resolution. Choose **4× zoom** to inspect individual watch pixels. Tap the sample to compare with the saved style. Dragging the slider only updates the phone preview. Choose **Apply** to send the style to the watch. The phone shows pending changes immediately and sends each setting in order, keeping your latest edit for a repeated setting. Tap the status at the top to retry or discard unsent changes after a connection failure.
+The editor shows a sample 180 px watch face at your watch’s resolution. Choose **4× zoom** to inspect individual watch pixels. Tap **Show saved** or the sample to compare with the saved style. Tap **Show preview** to return to your edits. Dragging a slider only updates the phone preview. Choose **Apply** to send the style to the watch. The phone shows pending changes immediately and sends each setting in order, keeping your latest edit for a repeated setting. Tap the status at the top to retry or discard unsent changes after a connection failure.
 
-Named presets are stored on the phone. To use one, select it, preview it and apply. Renaming or deleting a preset leaves the watch unchanged.
+Open **Phone presets → Save preview as new preset** to save a style on the phone. To use a preset, select it, choose **Preview preset** and tap **Apply**. Renaming or deleting a preset leaves the watch unchanged.
 
-Under **Apply to**, choose **Watch default** or the last face seen on the watch. To add another face, open it on the watch and tap **Refresh** in Watch behavior. Existing profiles are also listed for editing or removal. The watch keeps up to 64 profiles. PebbleOS reports the face name in its existing launch check. Faces with the same name share a profile. Other apps, menus and unidentified faces use the default. Ambient display settings are independent.
+Under **Apply to**, choose **Watch default** or the last face seen on the watch. If you change targets with unsaved edits, choose **Move edits** to carry the draft over or **Discard edits** to load the target’s saved style. To add another face, open it on the watch and tap the refresh icon on the phone’s **Display** page before opening the editor. Existing profiles are also listed for editing or removal. The watch keeps up to 64 profiles. PebbleOS reports the face name in its existing launch check. Faces with the same name share a profile. Other apps, menus and unidentified faces use the default. Ambient display settings are independent.
 
 ## Scaling
 
@@ -19,7 +19,7 @@ Under **Apply to**, choose **Watch default** or the last face seen on the watch.
 | Direct · Area | Fills the panel and blends colours in proportion to the area each source cell covers. |
 | Direct · Nearest | Fills the panel with sharp edges. At fractional scale some rows and columns are wider than others. |
 | Fullscreen · Smooth | Uses bilinear filtering. With gaps enabled, it uses the original pixels of recognised legacy faces. |
-| Original · 82% with controls | Leaves the four controls visible around a smaller, smoothed face. [Touch only](SETUP.md#touch-only) temporarily hides them and expands this mode to fill the panel. |
+| Original · Inset | Leaves the four controls visible around a smaller, smoothed face at 82% size. [Touch only](SETUP.md#touch-only) temporarily hides them and expands this mode to fill the panel. |
 | 2× centred | Shows a detected 180 px face at 360 px. On a 480 px watch the black border is 60 px on each side. |
 | 3× cropped | Shows a detected 180 px face at 540 px. On a 480 px watch the outer 30 px on each side are clipped. |
 
@@ -31,10 +31,10 @@ Native apps, overlays, sparse scenes and other frames that fail the check keep a
 
 Raw preserves the guest colours. Sunlight uses the [Pebble SDK palette](https://developer.rebble.io/guides/app-resources/images/). Paper softens its contrast with warm whites and dark grey blacks. Mono uses four levels and a 4 × 4 dither pattern. These simulate reflective displays on an OLED panel.
 
-Open **Preview & presets** to change the grid between Pebble pixels. Update both the phone and watch for the full set of controls.
+In **Preview & edit appearance**, scroll to **Pixel grid** to change the lines between Pebble pixels. Update both the phone and watch for the full set of controls.
 
-- **Grid line thickness** goes from 0% (off) to 50% of a Pebble pixel. Move the slider right for thicker lines. The editor also shows the thickness in watch pixels for the sample face.
-- **Grid opacity** goes from 0% (transparent) to 100% (opaque). At 0%, the grid disappears but keeps its thickness and colour for later. Lines keep the same opacity where they cross.
+- **Line thickness** goes from 0% (off) to 50% of a Pebble pixel. Move the slider right for thicker lines. The editor also shows the thickness in watch pixels for the sample face.
+- **Opacity** goes from 0% (transparent) to 100% (opaque). At 0%, the grid disappears but keeps its thickness and colour for later. Lines keep the same opacity where they cross.
 - **Grid colour** lets you choose a swatch or type a six-digit hex colour such as `#1E2121`. Choose **Preview** to see it on the face. The colour filter changes the artwork independently of the grid.
 
 Choose **Apply** to send the settings to the watch. Presets, face profiles and backups from previous versions keep their original appearance. For example, 94% pixel width becomes 6% grid line thickness with opaque Charcoal lines. **Restore display defaults** resets the draft, including scaling and colour.
@@ -45,6 +45,8 @@ At exactly 2×, the renderer aligns the artwork and grid to alternating display 
 
 ## Interactive performance
 
+Open **Settings → Battery** on the phone. Under **Performance**, select **Battery saver**, **Balanced** or **Smooth**.
+
 Build 23 targets up to **36 fps** in Smooth mode, matching the existing 28 ms PebbleOS animation interval. Balanced and Battery saver retain their 34 ms and 100 ms intervals. Power saving and moderate or higher thermal status limit delivery to 10 fps. The emulator waits for a guest draw and continues to sleep between updates. The selected rate is a ceiling, so fewer frames are expected on static screens and short animations.
 
 On Android 13 and later, hardware canvases use a runtime shader for pixel scaling, colour and grid lines. The same sampling tables drive the software fallback. The firmware service checks the shared pixel buffer directly for the legacy scaling pattern. It sends the result with the frame, avoiding a second full-frame bitmap read on the UI thread in the shader path. The display swaps two reusable bitmaps and presents the newest complete frame. The ambient clock and watch-face snapshots use their existing rendering paths.
@@ -54,5 +56,5 @@ On Android 13 and later, hardware canvases use a runtime shader for pixel scalin
 1. Compare small text and checkerboard details with Direct · Area and Fullscreen · Smooth on the same legacy face. Open the Pebble menu to check native graphics.
 2. Try 0%, 6%, 20% and 50% thickness. Choose a custom colour and vary opacity from 0% to 100%. Save a profile, switch faces and wake the watch again. Confirm that the companion and watch show the saved style.
 3. Check the bottom tap, edge buttons, upward swipe and touch input with the centred and cropped modes.
-4. Check Minimal, Pebble and Off while the screen is dim. Interactive filters leave all three ambient paths alone. The filter has no timer and reuses the rendered image until a frame, setting or layout changes.
+4. Check **Minimal clock**, **Dimmed face** and **Blank** while the screen is dim. Interactive filters leave all three ambient paths alone. The filter has no timer and reuses the rendered image until a frame, setting or layout changes.
 5. Briefly hold the face to open the Pebble menu. With touch vibration enabled, check for one tick and confirm that lifting your finger leaves the menu open. Try small vertical drags, fast flicks and a reversal. The shorter drag threshold applies to recognised built-in screens. Third-party apps receive their original coordinates.

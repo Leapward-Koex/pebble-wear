@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.Toast
 import org.pebbleos.phone.PhoneUi.*
 
@@ -22,28 +23,39 @@ internal class DiagnosticHistoryView(
     }
 
     fun summary() {
-        val hero = panel(context, HERO, 26, 19)
-        val heading = if (motion) { "QEMU CPU · A → B → C" } else { "QEMU CPU · one core" }
-        add(hero, title(context, heading, 15, LIME), 8)
+        val result = panel(context, SURFACE, 20, 18)
+        val heading = if (motion) "Motion test" else "Timed test"
+        add(result, title(context, "$heading · Emulator CPU", 16, FOREST), 6)
         if (motion) {
             listOfNotNull(primary, secondary).forEachIndexed { index, record ->
-                val label = if (secondary == null) { record.time } else { "Run ${index + 1} · ${record.time}" }
-                add(hero, text(context, label, 14, HERO_DETAIL), 4)
-                add(hero, title(context, MotionReport.cpuSummary(record.report), 20, HERO_INK), 6)
+                val label = if (secondary == null) record.time else "Run ${index + 1} · ${record.time}"
+                add(result, text(context, label, 14, MUTED), 4)
+                add(result, title(context, MotionReport.cpuSummary(record.report), 22, INK), 6)
             }
-            add(hero, text(context, "Normal → Android only → Sampling off", 14, HERO_DETAIL), 0)
+            add(result, text(context, "A · Normal → B · Android only → C · Sampling off", 14, MUTED), 4)
         } else if (secondary == null) {
-            add(hero, title(context, primary.report.cpu, 34, HERO_INK), 6)
-            add(hero, text(context, primary.report.interval, 15, HERO_DETAIL), 4)
-            add(hero, text(context, primary.time, 14, HERO_DETAIL), 0)
+            add(result, title(context, primary.report.cpu, 32, INK), 4)
+            add(result, text(context, primary.report.interval, 15, INK), 4)
+            add(result, text(context, primary.time, 14, MUTED), 4)
         } else {
-            columns(hero, 4, "A · ${primary.time}", "B · ${secondary.time}", 14, HERO_DETAIL)
-            columns(hero, 6, primary.report.cpu, secondary.report.cpu, 25, HERO_INK)
-            columns(hero, 0, primary.report.interval, secondary.report.interval, 14, HERO_DETAIL)
+            columns(result, 4, "A · ${primary.time}", "B · ${secondary.time}", 14, MUTED)
+            columns(result, 6, primary.report.cpu, secondary.report.cpu, 24, INK)
+            columns(result, 4, primary.report.interval, secondary.report.interval, 14, MUTED)
         }
-        add(body, hero, 12)
-        val label = if (secondary == null) { "Copy report" } else { "Copy both reports" }
-        add(body, button(context, label, FOREST, ON_PRIMARY, 0) { copyReports(false) }, 10)
+        add(result, text(context, "Percentages show how much of one CPU core the emulator used.", 14, MUTED), 8)
+        if (!motion) {
+            notes(result)
+        } else if (listOfNotNull(primary, secondary).any { record ->
+            record.report.sections.values.any { rows -> rows.any { it.second == "Inconclusive" } }
+        }) {
+            add(result, title(context, "Inconclusive motion test. See the report for details.", 15, FOREST), 10)
+        }
+        val label = if (secondary == null) "View report" else "View comparison"
+        add(result, button(context, label, MINT, FOREST, 0, ::showReport), 0)
+        add(body, result, 10)
+    }
+
+    private fun notes(parent: LinearLayout) {
         listOfNotNull(primary, secondary).forEachIndexed { index, record ->
             if (record.report.note.isNotEmpty()) {
                 val prefix = when {
@@ -52,25 +64,49 @@ internal class DiagnosticHistoryView(
                     index == 0 -> "Test A · "
                     else -> "Test B · "
                 }
-                add(body, text(context, prefix + record.report.note, 15, MUTED), 10)
+                add(parent, text(context, prefix + record.report.note, 14, MUTED), 10)
             }
         }
+    }
+
+    fun details() {
+        val actions = group(context)
         if (history.records.size > 1) {
-            add(body, PhoneUi.row(context, "Saved tests · ${history.records.size}", primary.time) {
+            join(actions, item(context, R.drawable.ic_clock, "Saved tests · ${history.records.size}", primary.time) {
                 choose(false)
-            }, 8)
+            })
             if (comparable.isNotEmpty()) {
-                val prompt = if (motion) { "Select another motion test" } else { "Select another timed test" }
-                add(body, PhoneUi.row(context, "Compare with", secondary?.time ?: prompt) {
+                val prompt = if (motion) "Choose a motion test" else "Choose a timed test"
+                join(actions, row(context, "Compare with another test", secondary?.time ?: prompt) {
                     choose(true)
-                }, 8)
+                })
             }
             if (secondary != null) {
-                add(body, button(context, "End comparison", SURFACE, FOREST, LINE) {
+                join(actions, row(context, "End comparison", "") {
                     diagnostics.showTest(history.selected, false)
-                }, 8)
+                })
             }
         }
+        join(actions, row(context, "Manage saved tests", "Your last ${DiagnosticHistory.LIMIT} tests for this watch stay on this phone.") {
+            manage()
+        })
+        add(body, actions, 12)
+    }
+
+    private fun manage() {
+        val copy = if (history.records.size > 1) "Copy all saved reports" else "Copy report"
+        AlertDialog.Builder(context).setTitle("Manage saved tests")
+            .setItems(arrayOf(copy, "Clear saved tests")) { _, index ->
+                if (index == 0) {
+                    copyReports(true)
+                } else {
+                    AlertDialog.Builder(context).setTitle("Clear saved tests?")
+                        .setMessage("This deletes all saved reports for this watch from your phone.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Clear") { _, _ -> diagnostics.clearHistory() }.show()
+                }
+            }
+            .setNegativeButton("Cancel", null).show()
     }
 
     private fun choose(compare: Boolean) {
@@ -78,7 +114,7 @@ internal class DiagnosticHistoryView(
         val labels = indices.map { index ->
             val record = history.records[index]
             if (MotionReport.isComparison(record.report)) {
-                "${record.time} · A/B/C\n${MotionReport.cpuSummary(record.report)}"
+                "${record.time} · Motion\n${MotionReport.cpuSummary(record.report)}"
             } else {
                 "${record.time}\n${record.report.cpu} CPU · ${record.report.interval.substringBefore(" measured")}"
             }
@@ -89,7 +125,7 @@ internal class DiagnosticHistoryView(
             .setSingleChoiceItems(labels.toTypedArray(), indices.indexOf(selected ?: -1)) { dialog, which ->
                 dialog.dismiss()
                 diagnostics.showTest(indices[which], compare)
-            }.show()
+            }.setNegativeButton("Cancel", null).show()
     }
 
     private fun copyReports(all: Boolean) {
@@ -98,10 +134,24 @@ internal class DiagnosticHistoryView(
         Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
     }
 
-    fun details() {
+    private fun showReport() {
         val comparison = secondary?.report
+        val report = panel(context, PAPER, 20, 16)
+        listOfNotNull(primary, secondary).forEachIndexed { index, record ->
+            val name = when {
+                comparison == null -> ""
+                motion -> "Run ${index + 1} · "
+                index == 0 -> "Test A · "
+                else -> "Test B · "
+            }
+            add(report, title(context, name + record.time, 15, INK), 2)
+            val metric = if (motion) MotionReport.cpuSummary(record.report) else record.report.cpu
+            add(report, text(context, "Emulator CPU · $metric", 15, INK), 2)
+            add(report, text(context, record.report.interval, 14, MUTED), 10)
+        }
+        notes(report)
         primary.report.sections.forEach { (heading, entries) ->
-            add(body, title(context, heading, 17, INK), 8)
+            add(report, title(context, heading, 17, INK), 8)
             val details = panel(context, SURFACE, 20, 16)
             val otherValues = comparison?.sections?.get(heading)?.toMap().orEmpty()
             if (comparison != null && !motion) {
@@ -119,18 +169,15 @@ internal class DiagnosticHistoryView(
                     columns(details, margin, value, otherValues[label] ?: "Unavailable", 16, INK)
                 }
             }
-            add(body, details, 16)
+            add(report, details, 16)
         }
-        add(body, text(context, "The last ${DiagnosticHistory.LIMIT} successful tests for this watch are saved on your phone.", 14, MUTED), 8)
-        if (history.records.size > 1) {
-            add(body, button(context, "Copy all saved reports", SURFACE, FOREST, LINE) { copyReports(true) }, 8)
-        }
-        add(body, button(context, "Clear saved tests", SURFACE, FOREST, LINE) {
-            AlertDialog.Builder(context).setTitle("Clear saved tests?")
-                .setMessage("This deletes all saved reports for this watch from your phone.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Clear") { _, _ -> diagnostics.clearHistory() }.show()
-        }, 8)
+        val copy = if (comparison == null) "Copy report" else "Copy both"
+        AlertDialog.Builder(context)
+            .setTitle(if (comparison == null) "Test report" else "Test comparison")
+            .setView(ScrollView(context).apply { addView(report) })
+            .setPositiveButton(copy) { _, _ -> copyReports(false) }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun columns(parent: LinearLayout, margin: Int, left: String, right: String, size: Int, colour: Int) {
