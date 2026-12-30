@@ -18,6 +18,7 @@ import android.net.Uri;
 import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.KeyEvent;
@@ -50,7 +51,7 @@ import java.io.PrintWriter;
 public final class MainActivity extends FragmentActivity
         implements AmbientModeSupport.AmbientCallbackProvider {
     private PebbleView view;
-    private final DisplayPolicy displayPolicy = new DisplayPolicy();
+    private final DisplayPolicy displayPolicy = new DisplayPolicy(SystemClock::elapsedRealtime);
     private Screen screen;
     private SharedPreferences runtimeOptions;
     private boolean firmwareRequested, ticksRegistered;
@@ -156,7 +157,9 @@ public final class MainActivity extends FragmentActivity
         @Override public void onDisplayAdded(int id) {}
         @Override public void onDisplayRemoved(int id) {}
         @Override public void onDisplayChanged(int id) {
-            if (id == Display.DEFAULT_DISPLAY) syncDisplay();
+            if (id == Display.DEFAULT_DISPLAY) {
+                syncDisplay();
+            }
         }
     };
     private final BroadcastReceiver screenChanges = new BroadcastReceiver() {
@@ -173,6 +176,10 @@ public final class MainActivity extends FragmentActivity
             if (screen == Screen.INTERACTIVE) {
                 RuntimeBridge.INSTANCE.refreshInteractiveClock();
             } else if (view != null) {
+                syncDisplay();
+                if (screen != Screen.AMBIENT) {
+                    return;
+                }
                 if (!Intent.ACTION_TIME_TICK.equals(intent.getAction())) {
                     view.clockChanged();
                 }
@@ -509,7 +516,6 @@ public final class MainActivity extends FragmentActivity
     }
 
     private void onWakeSignal() {
-        displayHandler.removeCallbacks(recheckDisplay);
         displayPolicy.wake();
         syncDisplay();
         if (view != null && screen == Screen.INTERACTIVE) {
@@ -524,9 +530,10 @@ public final class MainActivity extends FragmentActivity
         int displayState = panelState();
         boolean interactive = power.isInteractive();
         Screen next = displayPolicy.resolve(resumed, displayState, interactive, alwaysOnAllowed());
-        if (!displayPolicy.transitioning()) {
+        if (!displayPolicy.keepPendingRetry()) {
             displayHandler.removeCallbacks(recheckDisplay);
-        } else if (!displayHandler.hasCallbacks(recheckDisplay)) {
+        }
+        if (displayPolicy.transitioning() && !displayHandler.hasCallbacks(recheckDisplay)) {
             int delay = displayPolicy.nextRetryMillis();
             if (delay > 0) {
                 displayHandler.postDelayed(recheckDisplay, delay);

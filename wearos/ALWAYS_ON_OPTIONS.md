@@ -47,14 +47,25 @@ Wear OS can still switch away from a foreground app under its own timeout policy
 
 ## Raising your wrist
 
-On some devices the panel reports that it is on before Android reports that
-the watch is interactive. Build 24 keeps the selected ambient view during this
-transition and rechecks conflicting signals up to five times over 1.89 seconds.
-These checks use the UI thread without alarms or new wake locks. They stop
-when display and power agree or the activity pauses. The app redraws the
-latest complete frame on wake even if the watch face has not changed, then
-resumes the [selected appearance](DISPLAY_OPTIONS.md) and frame rate. If the
-guest is ready before its first frame arrives, the clock fills the gap.
+The panel, Android's interactive state and Wear OS ambient callbacks can
+change in different orders. Pebble Full keeps the selected ambient view
+until the panel and power state indicate that the watch is awake. A wake
+signal received while the app is paused is checked on resume.
+
+If an ambient entry arrives while the panel is still on and interactive,
+the clock appears immediately. Build 30 allows 300 ms for the watch to
+start dozing. If both signals still say awake at the next check, Pebble
+Full restores the watch face even if Wear OS never sent an exit callback.
+A normal wake does not wait for this grace period.
+
+Conflicting signals trigger up to five UI thread checks over 1.89 seconds.
+New wake signals or progress toward waking restart the checks. They stop
+when the transition settles or the activity pauses. The existing minute
+tick also checks for a missed wake. This adds no alarms or wake locks.
+The app redraws the latest complete frame on wake even if the watch face
+has not changed, then resumes the [selected appearance](DISPLAY_OPTIONS.md)
+and frame rate. If the guest is ready before its first frame arrives,
+the clock fills the gap.
 
 ## Power and background activity
 

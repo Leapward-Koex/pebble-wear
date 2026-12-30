@@ -6,7 +6,112 @@ import static org.junit.Assert.*;
 import static org.pebbleos.wear.DisplayPolicy.Screen.*;
 
 public final class DisplayPolicyTest {
-    private final DisplayPolicy policy = new DisplayPolicy();
+    private long elapsedMillis;
+    private final DisplayPolicy policy = new DisplayPolicy(() -> elapsedMillis);
+
+    @Test public void lateAmbientEntryAfterRaiseRecoversWithoutAnotherCallback() {
+        policy.wake();
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, true, true));
+        policy.enterAmbient();
+        assertEquals(AMBIENT, policy.resolve(true, Display.STATE_ON, true, true));
+        for (int attempt = 0; attempt < 5 && policy.transitioning(); attempt++) {
+            int delay = policy.nextRetryMillis();
+            assertTrue(delay > 0);
+            elapsedMillis += delay;
+            policy.resolve(true, Display.STATE_ON, true, true);
+        }
+        assertTrue(elapsedMillis > 0 && elapsedMillis <= 500);
+        assertFalse(policy.transitioning());
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, true, true));
+        assertEquals(0, policy.nextRetryMillis());
+    }
+
+    @Test public void realDozeDuringTheGracePeriodStopsAllChecksUntilWake() {
+        policy.enterAmbient();
+        assertEquals(AMBIENT, policy.resolve(true, Display.STATE_ON, true, true));
+        elapsedMillis += policy.nextRetryMillis();
+        assertEquals(AMBIENT, policy.resolve(true, Display.STATE_ON, true, true));
+        assertEquals(AMBIENT, policy.resolve(true, Display.STATE_DOZE, false, true));
+        assertFalse(policy.transitioning());
+        assertEquals(0, policy.nextRetryMillis());
+        elapsedMillis += 60000;
+        assertEquals(AMBIENT, policy.resolve(true, Display.STATE_DOZE_SUSPEND, false, true));
+        assertEquals(0, policy.nextRetryMillis());
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, true, true));
+    }
+
+    @Test public void explicitExitDoesNotWaitForTheGracePeriod() {
+        policy.enterAmbient();
+        assertEquals(HIDDEN, policy.resolve(true, Display.STATE_ON, true, false));
+        policy.wake();
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, true, false));
+        assertEquals(0, policy.nextRetryMillis());
+    }
+
+    @Test public void repeatedSignalsDoNotExtendAmbientEntryOrPromoteAnUnknownPanel() {
+        policy.enterAmbient();
+        assertEquals(AMBIENT, policy.resolve(true, Display.STATE_ON, true, true));
+        elapsedMillis += 250;
+        policy.enterAmbient();
+        assertEquals(AMBIENT, policy.resolve(true, Display.STATE_ON, true, true));
+        elapsedMillis += 250;
+        assertEquals(AMBIENT, policy.resolve(true, Display.STATE_UNKNOWN, true, true));
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, true, true));
+    }
+
+    @Test public void wakeBroadcastWhilePausedRetriesOnlyAfterResume() {
+        assertEquals(HIDDEN, policy.resolve(false, Display.STATE_DOZE, false, true));
+        policy.wake();
+        assertEquals(HIDDEN, policy.resolve(false, Display.STATE_DOZE, false, true));
+        assertEquals(0, policy.nextRetryMillis());
+        assertEquals(AMBIENT, policy.resolve(true, Display.STATE_DOZE, false, true));
+        assertTrue(policy.nextRetryMillis() > 0);
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, true, true));
+        assertEquals(0, policy.nextRetryMillis());
+    }
+
+    @Test public void panelProgressAfterAnAbandonedWakeAllowsPowerToCatchUp() {
+        policy.wake();
+        for (int attempt = 0; attempt < 10; attempt++) {
+            assertEquals(AMBIENT, policy.resolve(true, Display.STATE_DOZE, false, true));
+            elapsedMillis += policy.nextRetryMillis();
+        }
+        assertEquals(0, policy.nextRetryMillis());
+        assertEquals(AMBIENT, policy.resolve(true, Display.STATE_ON, false, true));
+        assertTrue(policy.nextRetryMillis() > 0);
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, true, true));
+        assertEquals(0, policy.nextRetryMillis());
+    }
+
+    @Test public void aBrightPanelAloneNeverStartsTheEmulator() {
+        policy.enterAmbient();
+        for (int attempt = 0; attempt < 10; attempt++) {
+            assertEquals(AMBIENT, policy.resolve(true, Display.STATE_ON, false, true));
+            elapsedMillis += policy.nextRetryMillis();
+        }
+        assertTrue(elapsedMillis > 0 && elapsedMillis < 2000);
+        assertEquals(0, policy.nextRetryMillis());
+    }
+
+    @Test public void aNewPanelEdgeReplacesASlowPendingRetryButDuplicatesKeepIt() {
+        policy.wake();
+        int delay = 0;
+        for (int attempt = 0; attempt < 5; attempt++) {
+            assertEquals(AMBIENT, policy.resolve(true, Display.STATE_DOZE, false, true));
+            delay = policy.nextRetryMillis();
+        }
+        assertEquals(1000, delay);
+        assertEquals(AMBIENT, policy.resolve(true, Display.STATE_DOZE, false, true));
+        assertTrue(policy.keepPendingRetry());
+        assertEquals(AMBIENT, policy.resolve(true, Display.STATE_ON, false, true));
+        assertFalse(policy.keepPendingRetry());
+        assertEquals(40, policy.nextRetryMillis());
+        assertEquals(AMBIENT, policy.resolve(true, Display.STATE_ON, false, true));
+        assertTrue(policy.keepPendingRetry());
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, true, true));
+        assertFalse(policy.keepPendingRetry());
+        assertFalse(policy.transitioning());
+    }
 
     @Test public void exitBeforePowerSettlesKeepsTheClockUntilAnAutomaticRetry() {
         policy.enterAmbient();
