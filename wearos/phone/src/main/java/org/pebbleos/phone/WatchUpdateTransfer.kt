@@ -48,9 +48,23 @@ internal class WatchUpdateTransfer(private val context: Context) {
         executor.execute { runCatching { outgoing?.close() } }
     }
 
-    suspend fun send(node: String, payload: WatchPayload, progress: (Int) -> Unit): String {
+    suspend fun send(node: String, payload: WatchPayload, progress: (Int) -> Unit): String =
+        exchange(node, UpdateWire.PATH, progress) { incoming, outgoing, report ->
+            context.assets.open(WatchPayload.ASSET).use { source ->
+                UpdateWire.send(incoming, outgoing, source, payload.versionCode, payload.length, payload.sha256) { bytes ->
+                    report((100L * bytes / payload.length).toInt())
+                }
+            }
+        }
+
+    suspend fun exchange(
+        node: String,
+        path: String,
+        progress: (Int) -> Unit,
+        operation: (DataInputStream, DataOutputStream, (Int) -> Unit) -> String
+    ): String {
         try {
-            val opened = acquire(client.openChannel(node, UpdateWire.PATH)) { client.close(it) }
+            val opened = acquire(client.openChannel(node, path)) { client.close(it) }
             channel = opened
             val incoming = acquire(client.getInputStream(opened)) { it.close() }
             input = incoming
@@ -72,19 +86,16 @@ internal class WatchUpdateTransfer(private val context: Context) {
                         val worker = FutureTask<Unit> {
                             var previous = -1
                             val result = runCatching {
-                                context.assets.open(WatchPayload.ASSET).use { source ->
-                                    UpdateWire.send(DataInputStream(incoming), DataOutputStream(outgoing), source,
-                                        payload.versionCode, payload.length, payload.sha256) { bytes ->
-                                        if (!continuation.isActive) {
-                                            throw IOException("Transfer cancelled.")
-                                        }
-                                        val percent = (100L * bytes / payload.length).toInt().coerceIn(0, 100)
-                                        if (percent != previous) {
-                                            previous = percent
-                                            launch {
-                                                lastProgress = SystemClock.elapsedRealtime()
-                                                progress(percent)
-                                            }
+                                operation(DataInputStream(incoming), DataOutputStream(outgoing)) { value ->
+                                    if (!continuation.isActive) {
+                                        throw IOException("Transfer cancelled.")
+                                    }
+                                    val percent = value.coerceIn(0, 100)
+                                    if (percent != previous) {
+                                        previous = percent
+                                        launch {
+                                            lastProgress = SystemClock.elapsedRealtime()
+                                            progress(percent)
                                         }
                                     }
                                 }

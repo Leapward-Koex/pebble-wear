@@ -56,6 +56,27 @@ You can review watch access under **Settings → Watch behavior → Watch permis
 
 ## Battery diagnostics
 
+### Everyday use
+
+Open **Settings → Battery diagnostics** on the phone after using the watch
+normally. Choose **Refresh usage** to get a new reading. The hourly estimate
+needs at least 30 minutes of observed time off the charger and includes
+everything running on the watch. Short windows are sensitive to rounding
+because Wear OS reports whole battery percentages.
+
+**Usage breakdown** shows time in each display mode, QEMU running and parked
+time, confirmed resumes by trigger and the average time for an interactive
+resume from parked. Frame rate counts distinct frames drawn during active
+use, including time spent on static screens. **Copy** saves the report to the
+clipboard. **Reset** starts a new measurement on the watch and keeps timed
+tests on the phone.
+
+The watch uses existing display, battery and emulator events, without a
+polling timer or a wake lock. Counters survive restarts at the last saved
+reading. Time between that reading and the next session is left out.
+
+### Timed tests
+
 With build 26 or later on both devices, open the Pebble face on your watch.
 On the phone, open **Settings → Battery diagnostics**. Choose 10, 30 or 60
 seconds and tap **Start test**. Leave the watch awake and the phone on the

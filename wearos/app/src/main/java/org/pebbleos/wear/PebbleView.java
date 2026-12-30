@@ -9,7 +9,9 @@ import android.graphics.RectF;
 import android.view.MotionEvent;
 import android.view.View;
 import java.util.function.Consumer;
+import org.pebbleos.bridge.AmbientStyle;
 import org.pebbleos.bridge.WatchOptions;
+import org.pebbleos.bridge.ui.AmbientClock;
 
 final class PebbleView extends View {
     private Bitmap frame;
@@ -164,6 +166,10 @@ final class PebbleView extends View {
     String ambientMode() { return ambientMode; }
 
     void ambientOptions(String mode, boolean date, boolean battery) {
+        ambientOptions(mode, date, battery, AmbientStyle.DEFAULT);
+    }
+
+    void ambientOptions(String mode, boolean date, boolean battery, String style) {
         String selected = WatchOptions.validAodMode(mode) ? mode : WatchOptions.DEFAULT_AOD_MODE;
         if (!ambientMode.equals(selected)) {
             if (ambient && faceAmbient()) {
@@ -175,7 +181,7 @@ final class PebbleView extends View {
         }
         showDate = date;
         showBattery = battery;
-        clock.reset();
+        clock.configure(AmbientStyle.decode(style));
         if (ambient) {
             invalidate();
         }

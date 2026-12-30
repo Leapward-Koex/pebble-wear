@@ -28,6 +28,8 @@ interface IFirmware {
     oneway void idleWatchface(int token);
     oneway void stopWorker();
     boolean install(in ParcelFileDescriptor archive);
+    boolean snapshotFlash(in ParcelFileDescriptor destination);
+    boolean stopForRestore();
     oneway void terminate();
     Bundle diagnostics(boolean ending);
 }

@@ -7,7 +7,10 @@ import android.util.Log;
 import com.google.android.gms.tasks.Tasks;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.wearable.*;
+import org.pebbleos.bridge.AmbientStyle;
+import org.pebbleos.bridge.BackupWire;
 import org.pebbleos.bridge.DiagnosticWire;
+import org.pebbleos.bridge.UsageTotals;
 import org.pebbleos.bridge.WatchOptions;
 import org.pebbleos.bridge.UpdateWire;
 import org.pebbleos.bridge.Wire;
@@ -31,16 +34,28 @@ public final class WatchLink extends WearableListenerService {
         for (Socket socket : sockets) try { socket.close(); } catch (IOException ignored) {}
     }
     @Override public Task<byte[]> onRequest(String nodeId, String path, byte[] bytes) {
-        if (!WatchOptions.PATH.equals(path) || bytes == null || bytes.length > 2048) return null;
+        if (!WatchOptions.PATH.equals(path) || bytes == null || bytes.length > 16 * 1024) {
+            return null;
+        }
         return Tasks.call(options, () -> applyOptions(this, DataMap.fromByteArray(bytes)).toByteArray());
     }
 
-    static DataMap applyOptions(android.content.Context context, DataMap request) throws IOException {
+    static synchronized DataMap applyOptions(android.content.Context context, DataMap request) throws IOException {
         var prefs = context.getSharedPreferences(RuntimeService.PREFS, MODE_PRIVATE);
         var runtime = RuntimeBridge.INSTANCE;
         String command = request.getString(WatchOptions.COMMAND, "");
+        if (WatchBackups.restoring() && !"read".equals(command)) {
+            throw new IOException("Watch restore in progress");
+        }
         switch (command) {
-            case "read" -> { }
+            case "read" -> {
+                if (request.getBoolean(UsageTotals.PAYLOAD, false)) {
+                    return PassiveDiagnostics.read(context, false);
+                }
+            }
+            case UsageTotals.RESET -> {
+                return PassiveDiagnostics.read(context, true);
+            }
             case DiagnosticWire.BEGIN, DiagnosticWire.END -> {
                 return diagnostics(context, DiagnosticWire.END.equals(command));
             }
@@ -79,6 +94,7 @@ public final class WatchLink extends WearableListenerService {
                 }
                 prefs.edit().putInt(command, spacing).apply();
             }
+            case AmbientStyle.KEY -> AmbientPreferences.apply(prefs, request);
             case WatchOptions.AOD_MODE -> {
                 String mode = request.getString(command);
                 if (!WatchOptions.validAodMode(mode)) {
@@ -92,10 +108,26 @@ public final class WatchLink extends WearableListenerService {
                 }
                 prefs.edit().putBoolean(command, enabled).apply();
             }
+            case WatchOptions.RUNNING_APPS -> {
+                var names = request.getStringArrayList(command);
+                if (names == null || names.size() > WatchOptions.MAX_RUNNING_APPS
+                        || !names.stream().allMatch(DisplayProfiles::validName)) {
+                    throw new IllegalArgumentException("Invalid Pebble app selection");
+                }
+                prefs.edit().putStringSet(command, new java.util.HashSet<>(names)).apply();
+                runtime.sleepOptionsChanged();
+            }
+            case WatchOptions.ADAPTIVE_SLEEP -> {
+                if (!(request.get(command) instanceof Boolean enabled)) {
+                    throw new IllegalArgumentException("Invalid sleep setting");
+                }
+                prefs.edit().putBoolean(command, enabled).apply();
+                runtime.adaptiveSleep(enabled);
+            }
             case WatchOptions.KEEP_RUNNING -> {
                 boolean keep = request.getBoolean(WatchOptions.KEEP_RUNNING);
                 prefs.edit().putBoolean(WatchOptions.KEEP_RUNNING, keep).apply();
-                if (!keep) GuestSessionService.pause(context);
+                runtime.sleepOptionsChanged();
             }
             case "pause" -> GuestSessionService.pause(context);
             case "stopWorker" -> runtime.stopWorker();
@@ -112,6 +144,11 @@ public final class WatchLink extends WearableListenerService {
         DataMap reply = new DataMap();
         if (BuildConfig.FULL_EMULATION) {
             reply.putInt(DiagnosticWire.SCHEMA, DiagnosticWire.VERSION);
+            reply.putInt(BackupWire.SCHEMA, BackupWire.VERSION);
+            reply.putString(WatchOptions.ACTIVE_APP, prefs.getString(WatchOptions.ACTIVE_APP, ""));
+            reply.putBoolean(WatchOptions.ADAPTIVE_SLEEP, prefs.getBoolean(WatchOptions.ADAPTIVE_SLEEP, false));
+            reply.putStringArrayList(WatchOptions.RUNNING_APPS,
+                    new java.util.ArrayList<>(prefs.getStringSet(WatchOptions.RUNNING_APPS, Set.of())));
         }
         reply.putInt(WatchOptions.WATCH_VERSION_CODE, BuildConfig.VERSION_CODE);
         reply.putString(WatchOptions.WATCH_VERSION_NAME, BuildConfig.VERSION_NAME);
@@ -131,6 +168,7 @@ public final class WatchLink extends WearableListenerService {
         reply.putString(WatchOptions.AOD_MODE, prefs.getString(WatchOptions.AOD_MODE, WatchOptions.DEFAULT_AOD_MODE));
         reply.putBoolean(WatchOptions.AOD_DATE, prefs.getBoolean(WatchOptions.AOD_DATE, WatchOptions.DEFAULT_AOD_DATE));
         reply.putBoolean(WatchOptions.AOD_BATTERY, prefs.getBoolean(WatchOptions.AOD_BATTERY, WatchOptions.DEFAULT_AOD_BATTERY));
+        AmbientPreferences.reply(prefs, reply);
         reply.putBoolean(WatchOptions.KEEP_RUNNING, GuestSessionService.keepRunning(context));
         reply.putBoolean(WatchOptions.CONNECTION, RuntimeService.enabled(context));
         return reply;
@@ -197,6 +235,14 @@ public final class WatchLink extends WearableListenerService {
         }
     }
     @Override public void onChannelOpened(ChannelClient.Channel channel) {
+        if (BackupWire.PATH.equals(channel.getPath())) {
+            WatchBackups.receive(getApplicationContext(), channel, io);
+            return;
+        }
+        if (WatchBackups.restoring()) {
+            Wearable.getChannelClient(this).close(channel);
+            return;
+        }
         if (UpdateWire.PATH.equals(channel.getPath())) {
             WatchUpdates.receive(getApplicationContext(), channel, io);
             return;
@@ -253,6 +299,9 @@ public final class WatchLink extends WearableListenerService {
             long now = android.os.SystemClock.elapsedRealtime();
             if (now >= deadline) break;
             long renewAt = Math.min(deadline, now + 25_000);
+            if (runtime.nativeIsParked()) {
+                PassiveDiagnostics.trigger(UsageTotals.Metric.PHONE_WAKES);
+            }
             try (RuntimeBridge.EventLease lease = runtime.scopedLease(30_000)) {
                 while (RuntimeService.enabled(this) && android.os.SystemClock.elapsedRealtime() < renewAt) {
                     if (runtime.nativeReady() && !runtime.nativeIsParked()) {
@@ -281,10 +330,10 @@ public final class WatchLink extends WearableListenerService {
                 OutputStream firmware = socket.getOutputStream();
                 new Wire.Frame(3, new byte[]{1}).write(firmware);
                 Future<?> send = io.submit(() -> {
-                    try { Wire.pump(socket.getInputStream(), outgoing, frame -> runtime.lease(1500)); }
+                    try { Wire.pump(socket.getInputStream(), outgoing, frame -> runtime.phoneTraffic(false)); }
                     catch (IOException ignored) {} finally { client.close(channel); try { socket.close(); } catch (IOException ignored) {} }
                 });
-                try { Wire.pump(incoming, firmware, frame -> runtime.lease(1500)); }
+                try { Wire.pump(incoming, firmware, frame -> runtime.phoneTraffic(true)); }
                 finally {
                     runtime.lease(1500);
                     try { new Wire.Frame(3, new byte[]{0}).write(firmware); } catch (IOException ignored) {}

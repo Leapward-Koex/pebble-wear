@@ -52,6 +52,7 @@
                 <data android:scheme="wear" android:host="*" android:path="/pebble/protocol/v2" />
                 <data android:scheme="wear" android:host="*" android:path="/pebble/install/v2" />
                 <data android:scheme="wear" android:host="*" android:path="/pebble/update/v1" />
+                <data android:scheme="wear" android:host="*" android:path="/pebble/backup/v1" />
             </intent-filter>
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />

@@ -16,9 +16,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import org.pebbleos.bridge.DiagnosticWire.*
+import org.pebbleos.bridge.UsageTotals
 import org.pebbleos.bridge.WatchOptions
 
 internal enum class TestStage { IDLE, STARTING, RECORDING, FINISHING }
+
+internal data class UsageState(
+    val report: UsageReport? = null,
+    val loading: Boolean = false,
+    val error: String = ""
+)
 
 internal data class DiagnosticState(
     val stage: TestStage = TestStage.IDLE,
@@ -26,7 +33,8 @@ internal data class DiagnosticState(
     val remaining: Int = 0,
     val error: String = "",
     val updateRequired: Boolean = false,
-    val history: DiagnosticHistory = DiagnosticHistory()
+    val history: DiagnosticHistory = DiagnosticHistory(),
+    val usage: UsageState = UsageState()
 )
 
 internal class BatteryDiagnostics(private val application: Application) : AndroidViewModel(application) {
@@ -36,13 +44,47 @@ internal class BatteryDiagnostics(private val application: Application) : Androi
     val state = current.asStateFlow()
     private var owner: String? = null
     private var job: Job? = null
+    private var usageJob: Job? = null
 
     fun select(node: String?) {
         if (owner != node) {
             cancel()
+            usageJob?.cancel()
             owner = node
             val encoded = node?.let { saved.getString(it, null) }.orEmpty()
             current.value = DiagnosticState(history = DiagnosticHistory.decode(encoded))
+        }
+        refreshUsage()
+    }
+
+    fun refreshUsage(reset: Boolean = false) {
+        val node = owner ?: return
+        val state = current.value
+        if (state.stage != TestStage.IDLE || state.usage.loading) {
+            return
+        }
+        current.value = state.copy(usage = UsageState(loading = true))
+        usageJob = viewModelScope.launch {
+            val usage = try {
+                val command = if (reset) { UsageTotals.RESET } else { "read" }
+                val reply = request(node, command) { putBoolean(UsageTotals.PAYLOAD, true) }
+                val totals = reply.getLongArray(UsageTotals.PAYLOAD)
+                if (totals == null) {
+                    UsageState(error = "Install the included watch update to see everyday battery use.")
+                } else {
+                    UsageState(report = UsageReport(totals, reply.getInt(WatchOptions.WATCH_VERSION_CODE)))
+                }
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                val message = if (reset) {
+                    "Couldn’t confirm the reset. Refresh to check the counters."
+                } else {
+                    "Couldn’t read watch usage. Check the connection and refresh."
+                }
+                UsageState(error = message)
+            }
+            currentCoroutineContext().ensureActive()
+            current.value = current.value.copy(usage = usage)
         }
     }
 
@@ -118,7 +160,7 @@ internal class BatteryDiagnostics(private val application: Application) : Androi
                 val record = SavedDiagnostic(System.currentTimeMillis(), BuildConfig.VERSION_CODE, DiagnosticReport.between(start, end))
                 val history = current.value.history.save(record)
                 saved.edit().putString(node, history.encode()).apply()
-                current.value = DiagnosticState(seconds = seconds, history = history)
+                current.value = DiagnosticState(seconds = seconds, history = history, usage = current.value.usage)
             } catch (_: TimeoutCancellationException) {
                 fail("The watch didn’t reply in time. Keep it nearby and try again.")
             } catch (_: CancellationException) {
@@ -136,9 +178,9 @@ internal class BatteryDiagnostics(private val application: Application) : Androi
         current.value = current.value.copy(stage = TestStage.IDLE, remaining = 0, error = message)
     }
 
-    private suspend fun request(node: String, command: String): DataMap = withTimeout(12_000L) {
+    private suspend fun request(node: String, command: String, configure: DataMap.() -> Unit = {}): DataMap = withTimeout(12_000L) {
         require(prefs.getString("watch", null) == node)
-        val reply = application.watchRequest(node, command)
+        val reply = application.watchRequest(node, command, configure)
         require(prefs.getString("watch", null) == node)
         reply
     }

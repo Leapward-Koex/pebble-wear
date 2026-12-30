@@ -6,16 +6,36 @@ enable these controls. The watch uses Minimal until you choose a different mode.
 
 | Mode | While the screen is dim | Firmware work for the display |
 | --- | --- | --- |
-| Minimal | White time on black, with an optional date and battery percentage | Android draws the clock without requesting Pebble frames |
+| Minimal | A customisable clock on black, with optional date, battery and second time zone | Android draws the clock without requesting Pebble frames |
 | Pebble | The full Pebble image with reduced pixel intensity | Requests a fresh image on ambient entry and each minute |
 | Off | A black screen | No clock updates or Pebble frame requests |
 
-Minimal follows the watch's locale, time zone and 12/24-hour setting. The date
-starts on and the watch battery percentage starts off. When enabled, the battery
-reading comes from Android. If the reading is unavailable, the clock omits it.
-The clock updates on system minute events and responds to date, time, locale
-and time zone changes. Low-bit displays use white text without antialiasing.
-When Wear OS reports system burn-in protection, both layouts let the system
+## Customising Minimal
+
+Choose **Minimal → Customise clock** on the phone. Try a layout, font and colour
+in the round preview. Tap the preview to simulate a low-bit display. The preview
+uses phone time and a sample battery level of 78%. Choose **Apply** to save all
+changes to the selected watch. **Restore defaults** returns the preview to the
+original white Classic clock with light digits and the day and date below.
+On older watch builds, the phone still offers the date and battery switches.
+
+| Setting | Choices |
+| --- | --- |
+| Layout | Classic, Compact, Split (details above and below) or Stacked (hours above minutes) |
+| Font | Light, Medium, Mono, Serif or Pixel |
+| Colour | White, Mist, Mint, Ice, Amber or Coral |
+| Date | Off, day and date, month and day, day of the week or numeric date |
+| Watch battery | Off by default. Uses the Android battery percentage when available |
+| Second time zone | Off by default. Search for a city or choose UTC |
+
+Minimal follows the watch's locale, time zone and 12/24-hour setting. The
+second clock follows the selected location's daylight saving rules. Both
+clocks and the battery reading use the same system minute events. Changing
+the date, time, locale or time zone also refreshes the display. The extra
+details add no alarms, background work or firmware captures.
+
+Low-bit displays use white text without antialiasing regardless of the
+selected colour. When Wear OS reports system burn-in protection, all layouts let the system
 move the content and leave at least ten pixels around the edge. Otherwise,
 Pebble Full shifts the content slightly each minute.
 
@@ -57,7 +77,8 @@ ambient capture.
 
 1. Start Pebble Full, choose the face you want and turn on system AOD.
 2. In Minimal, lower your wrist for several minutes. Check the time and change
-   the date and battery switches from the phone. Raise your wrist without
+   the layout, date and battery from the phone. Try a second time zone and
+   check that both clocks advance together. Raise your wrist without
    touching the watch. Repeat using touch to wake and with a static watch face.
    Check that the face returns in each case and follows the watch's brightness
    settings under indoor and outdoor lighting.

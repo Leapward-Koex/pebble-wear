@@ -26,6 +26,8 @@ import org.pebbleos.bridge.WatchOptions
 import org.pebbleos.bridge.ui.Ui
 import org.pebbleos.phone.PhoneUi.*
 import org.pebbleos.bridge.Wire
+import org.pebbleos.bridge.AmbientStyle
+import org.pebbleos.bridge.BackupWire
 
 class MainActivity : FragmentActivity() {
     private lateinit var body: LinearLayout
@@ -40,6 +42,7 @@ class MainActivity : FragmentActivity() {
     private val watchOptions get() = settingsModel.state.value.options
     private var settingsNotice: TextView? = null
     private val watchUpdater by lazy { ViewModelProvider(this)[WatchUpdater::class.java] }
+    private lateinit var backupScreen: BackupScreen
     private var updateObserver: Job? = null
     private var updateBanner: TextView? = null
     private var dashboardTitle: TextView? = null
@@ -173,6 +176,7 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        backupScreen.saveState(outState)
         outState.putString("page", page)
         outState.putInt("scrollPosition", scrollPosition)
         outState.putString("directNode", directRegistrationNode)
@@ -185,6 +189,10 @@ class MainActivity : FragmentActivity() {
         super.onCreate(state)
         settingsModel.select(prefs.getString("watch", null))
         DisplayEditor.listen(this, ::saveAppearance)
+        AmbientEditor.listen(this) { values -> settingsModel.edit(AmbientStyle.KEY, values) }
+        watchUpdater.select(prefs.getString("watch", null))
+        backupScreen = BackupScreen(this, watchUpdater, settingsModel)
+        backupScreen.restoreState(state)
         page = (state?.getString("page") ?: intent.getStringExtra("page"))
             ?.takeUnless { it == "Apps" } ?: "Overview"
         if (page == "Shizuku") {
@@ -203,7 +211,7 @@ class MainActivity : FragmentActivity() {
                 when (page) {
                     "Overview" -> finish()
                     "Computer" -> navigate("Setup")
-                    "About", "Watch", "Update", "Diagnostics" -> navigate("Settings")
+                    "About", "Watch", "Update", "Diagnostics", "Backups" -> navigate("Settings")
                     else -> navigate("Overview")
                 }
             }
@@ -219,6 +227,25 @@ class MainActivity : FragmentActivity() {
                     }
                 }
                 previous = settings.options
+            }
+        }
+        lifecycleScope.launch {
+            var last = watchUpdater.backups.state.value
+            watchUpdater.backups.state.collect { state ->
+                if (state.restored > last.restored) {
+                    settingsModel.refresh()
+                }
+                if (page == "Watch" && last.restoring != state.restoring) {
+                    render()
+                }
+                if (page == "Backups") {
+                    if (last.busy && state.busy && last.operation == state.operation) {
+                        backupScreen.updateProgress(state)
+                    } else {
+                        render()
+                    }
+                }
+                last = state
             }
         }
         if (page == "Watch") {
@@ -242,7 +269,7 @@ class MainActivity : FragmentActivity() {
         val back = when (page) {
             "Computer" -> "Setup"
             "Setup" -> "Overview"
-            "Watch", "About", "Update", "Diagnostics" -> "Settings"
+            "Watch", "About", "Update", "Diagnostics", "Backups" -> "Settings"
             else -> null
         }
         root.addView(topBar(back))
@@ -288,6 +315,7 @@ class MainActivity : FragmentActivity() {
             "Computer" -> "Set up with a computer"
             "Watch" -> "Watch behavior"
             "Update" -> "Watch update"
+            "Backups" -> "Backup & restore"
             "Diagnostics" -> "Battery diagnostics"
             else -> null
         }
@@ -304,6 +332,7 @@ class MainActivity : FragmentActivity() {
             "Computer" -> computerSetup()
             "Health" -> health()
             "Settings" -> settings()
+            "Backups" -> backupScreen.show(body)
             "Watch" -> watchSettings()
             "Update" -> watchUpdate()
             "Diagnostics" -> batteryDiagnostics()
@@ -710,7 +739,14 @@ class MainActivity : FragmentActivity() {
         }
         row("Watch behavior", "Touch controls, display appearance, always-on display and background activity.") { navigate("Watch") }
         row("Watch update", "Check the installed version and send an update from this phone.") { navigate("Update") }
-        row("Battery diagnostics", "Measure emulator CPU, frames and communication on your watch.") { navigate("Diagnostics") }
+        row("Backup & restore", "Save Pebble data locally, export to Drive or restore a backup.") {
+            if (prefs.contains("watch")) {
+                navigate("Backups")
+            } else {
+                navigate("Setup")
+            }
+        }
+        row("Battery diagnostics", "Review everyday battery use or run a timed emulator test.") { navigate("Diagnostics") }
         section("Help")
         if (watchName != null) {
             row("Pebble connection setup", "Check or repair the link to the official Pebble app.") { navigate("Setup") }
@@ -783,6 +819,8 @@ class MainActivity : FragmentActivity() {
                 action("Watch update", true) { navigate("Update") }
             }
         }
+        PassiveUsageView(body, diagnostics).show(state.usage)
+        section("Timed diagnostics")
         val history = state.history.primary?.let { DiagnosticHistoryView(body, state.history, diagnostics) }
         if (history == null) {
             val intro = panel(this, MINT, 23, 18)
@@ -840,6 +878,7 @@ class MainActivity : FragmentActivity() {
         watchUpdater.open(node, showStatus = page == "Update" || page == "Overview")
         updateObserver = lifecycleScope.launch {
             var cached: DataMap? = null
+            var wasUpdating = watchUpdater.state.value.run { progress != null || awaitingApproval }
             watchUpdater.state.collect { state ->
                 if (node != prefs.getString("watch", null)) {
                     return@collect
@@ -848,12 +887,15 @@ class MainActivity : FragmentActivity() {
                     cached = state.options
                     cacheWatchOptions(node, state.options, state.requestedAt)
                 }
+                val updating = state.progress != null || state.awaitingApproval
                 when {
+                    page == "Backups" && wasUpdating != updating -> render()
                     page == "Overview" -> showDashboard(state)
                     page != "Update" -> showTransferBanner(state)
                     state.progress != null && progressLabel != null -> showUpdateProgress(state.progress)
                     else -> render()
                 }
+                wasUpdating = updating
             }
         }
     }
@@ -868,7 +910,9 @@ class MainActivity : FragmentActivity() {
 
     private fun showUpdateProgress(percent: Int) {
         progressBar?.progress = percent
-        progressLabel?.text = if (percent == 100) {
+        progressLabel?.text = if (watchUpdater.state.value.backingUp) {
+            "Backing up watch · $percent%"
+        } else if (percent == 100) {
             "Sent 100% · Waiting for the watch to verify the update…"
         } else {
             "Sending update · $percent%"
@@ -951,7 +995,18 @@ class MainActivity : FragmentActivity() {
             }
             state.canSend -> {
                 copy("Send the update from this phone, then approve installation on your watch. Open Pebble Full on the watch if the prompt doesn’t appear.")
-                action("Update watch", true, watchUpdater::send)
+                if (state.options?.getInt(BackupWire.SCHEMA) != BackupWire.VERSION) {
+                    copy("The installed watch version can’t create a backup yet. Automatic backups start with the next update.")
+                } else if (watchUpdater.backups.state.value.automatic) {
+                    copy("A verified backup will be saved on this phone before the update is sent.")
+                }
+                action("Update watch", true) {
+                    if (settingsModel.state.value.unsent) {
+                        report("Finish saving watch settings before updating.")
+                    } else {
+                        watchUpdater.send()
+                    }
+                }
             }
             else -> copy("This phone app doesn’t include a watch update. Install a version that includes the watch APK.")
         }
@@ -960,6 +1015,10 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun watchSettings() {
+        if (watchUpdater.backups.state.value.restoring) {
+            copy("Restoring Pebble. Watch settings will refresh when it finishes.")
+            return
+        }
         val options = watchOptions
         if (!prefs.contains("watch")) {
             copy("Connect a watch first to change its display or battery settings.")
@@ -1011,6 +1070,23 @@ class MainActivity : FragmentActivity() {
                 putBoolean(WatchOptions.KEEP_RUNNING, !keepRunning)
             }
         }, 8)
+        if (options.containsKey(WatchOptions.RUNNING_APPS)) {
+            val selected = options.getStringArrayList(WatchOptions.RUNNING_APPS).orEmpty().sorted()
+            val recent = options.getString(WatchOptions.ACTIVE_APP, "")
+            val detail = when {
+                keepRunning -> "All apps currently stay awake. Switch off the option above to use this list."
+                selected.isEmpty() -> "No exceptions. Open an app on Pebble and refresh settings to add it."
+                else -> selected.joinToString()
+            }
+            row("Keep selected apps running", detail) { chooseRunningApps(selected, recent) }
+            val adaptive = options.getBoolean(WatchOptions.ADAPTIVE_SLEEP)
+            add(body, toggle(this, "Sleep sooner after phone activity",
+                "Experimental. Shortens the wait after messages while Pebble is awake. Turn off if sync becomes unreliable.", adaptive) {
+                editSetting(WatchOptions.ADAPTIVE_SLEEP) {
+                    putBoolean(WatchOptions.ADAPTIVE_SLEEP, !adaptive)
+                }
+            }, 8)
+        }
         alwaysOnSettings(options)
         section("Session & recovery")
         row("Pause Pebble session", "Resume by opening Pebble on the watch.") { updateWatch("pause", "Session paused. Open Pebble on the watch to resume.") }
@@ -1019,6 +1095,33 @@ class MainActivity : FragmentActivity() {
             confirmWatchAction("Restart Pebble safely?", "Pebble opens at its home screen. The last app and background worker won’t reopen.", "restart", "Restart requested.")
         }
         row("Watch permissions", "Review sensor, notification, and alarm access on the watch.", ::reviewWatchPermissions)
+    }
+
+    private fun chooseRunningApps(selected: List<String>, recent: String) {
+        val names = (listOf(recent).filter { it.isNotBlank() } + selected).distinct()
+        val choices = BooleanArray(names.size) { index -> names[index] in selected }
+        val dialog = AlertDialog.Builder(this).setTitle("Keep selected apps running")
+            .setNegativeButton("Cancel", null)
+        if (names.isEmpty()) {
+            dialog.setMessage("Open a Pebble app on your watch, then refresh watch settings here. The last app you opened will appear in this list.")
+        } else {
+            val labels = names.map { name ->
+                if (name == recent) { "$name (last opened)" } else { name }
+            }
+            dialog.setMultiChoiceItems(labels.toTypedArray(), choices) { _, index, checked ->
+                choices[index] = checked
+            }.setPositiveButton("Save") { _, _ ->
+                val allowed = names.filterIndexed { index, _ -> choices[index] }
+                if (allowed.size <= WatchOptions.MAX_RUNNING_APPS) {
+                    editSetting(WatchOptions.RUNNING_APPS) {
+                        putStringArrayList(WatchOptions.RUNNING_APPS, ArrayList(allowed))
+                    }
+                } else {
+                    report("Choose up to ${WatchOptions.MAX_RUNNING_APPS} apps.")
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun gesturePicker(options: DataMap, label: String, key: String, default: String) {
@@ -1099,6 +1202,10 @@ class MainActivity : FragmentActivity() {
                 }.setNegativeButton("Cancel", null).show()
         }
         if (modes[selected] == WatchOptions.AOD_MINIMAL) {
+            if (options.containsKey(AmbientStyle.KEY)) {
+                row("Customise clock", AmbientEditor.summary(options)) { AmbientEditor.show(this, options) }
+                return
+            }
             fun toggleDetail(label: String, key: String, defaultValue: Boolean) {
                 val enabled = options.getBoolean(key, defaultValue)
                 add(body, toggle(this, label, "", enabled) {
@@ -1319,6 +1426,10 @@ class MainActivity : FragmentActivity() {
     private fun selectWatch(node: Node) {
         val previous = prefs.getString("watch", null)
         if (previous != node.id) {
+            if (watchUpdater.backups.state.value.busy || watchUpdater.state.value.progress != null) {
+                report("Finish the current backup or watch transfer before changing watches.")
+                return
+            }
             if (prefs.getBoolean("relay", false) && !toggleBridge(false)) {
                 return
             }

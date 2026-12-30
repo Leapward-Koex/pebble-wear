@@ -62,7 +62,7 @@ public final class RuntimeService extends Service {
                 RuntimeBridge.INSTANCE.start(this);
                 if (cold && intent.getIntExtra("snooze", -1) >= 0)
                     RuntimeBridge.INSTANCE.nativeRestoreSnooze(intent.getIntExtra("snooze", -1));
-                RuntimeBridge.INSTANCE.lease(30000);
+                RuntimeBridge.INSTANCE.alarmStarted(intent.getIntExtra("kind", 0));
             } catch (java.io.IOException error) { android.util.Log.e("PebbleAlarm", "Cannot boot firmware", error); }
             new android.os.Handler(getMainLooper()).postDelayed(() -> {
                 if (!enabled(this)) stopSelf(startId);

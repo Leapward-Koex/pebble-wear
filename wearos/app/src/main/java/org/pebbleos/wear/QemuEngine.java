@@ -3,6 +3,7 @@ package org.pebbleos.wear;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.net.LocalSocket;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.util.Log;
 import java.io.*;
@@ -170,20 +171,25 @@ final class QemuEngine extends FirmwareEngine {
         for (byte value : digest.digest()) hex.append(String.format(Locale.ROOT, "%02x", value & 255));
         return hex.toString();
     }
+    static JSONObject guestManifest(Context context) throws IOException, JSONException {
+        try (InputStream in = context.getAssets().open("guest/sha256.json")) {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            byte[] buffer = new byte[1024];
+            int count;
+            while ((count = in.read(buffer)) >= 0) {
+                if (bytes.size() + count > 65536) {
+                    throw new IOException("Oversize guest asset manifest");
+                }
+                bytes.write(buffer, 0, count);
+            }
+            return new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
+        }
+    }
     @Override void nativeStart(String unused, int worker) {
         execute(() -> {
             File directory = new File(context.getFilesDir(), "arm-guest-v1");
             if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Cannot create guest storage");
-            JSONObject manifest;
-            try (InputStream in = context.getAssets().open("guest/sha256.json")) {
-                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-                byte[] buffer = new byte[1024]; int n;
-                while ((n = in.read(buffer)) >= 0) {
-                    if (bytes.size() + n > 65536) throw new IOException("Oversize guest asset manifest");
-                    bytes.write(buffer, 0, n);
-                }
-                manifest = new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
-            }
+            JSONObject manifest = guestManifest(context);
             File kernel = asset(directory, "pebbleos.elf", manifest, false);
             File flash = asset(directory, "flash.bin", manifest, true);
             asset(directory, "keymaps/en-us", manifest, false);
@@ -491,6 +497,70 @@ final class QemuEngine extends FirmwareEngine {
         if (!ready || parked || archive.length < 4 || archive.length > 8 * 1024 * 1024) return false;
         execute(() -> { if (!rpc.upload(1, archive)) events.request(23, 0); }); return true;
     }
+    boolean snapshotFlash(ParcelFileDescriptor target) {
+        try (var destination = new ParcelFileDescriptor.AutoCloseOutputStream(target)) {
+            return withStoppedGuest(destination);
+        } catch (IOException failed) {
+            return false;
+        }
+    }
+
+    boolean stopForRestore() {
+        return withStoppedGuest(null);
+    }
+
+    private boolean withStoppedGuest(OutputStream snapshot) {
+        Future<Boolean> result = null;
+        try {
+            result = commands.submit(() -> {
+                if (closed || !ready || !child.isAlive()) {
+                    return false;
+                }
+                synchronized (monitor) {
+                    // Parking already waits for QMP stop (including block drain) before SIGSTOP.
+                    boolean resume = !parked;
+                    if (resume) {
+                        runMonitorCommand("stop");
+                    }
+                    if (snapshot == null) {
+                        close();
+                        return true;
+                    }
+                    try {
+                        Files.copy(new File(context.getFilesDir(), "arm-guest-v1/flash.bin").toPath(), snapshot);
+                        return !closed && child.isAlive();
+                    } finally {
+                        if (resume && !closed) {
+                            runMonitorCommand("cont");
+                        }
+                    }
+                }
+            });
+            if (!result.get(20, TimeUnit.SECONDS)) {
+                return false;
+            }
+            return snapshot != null || child.waitFor(5, TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | RejectedExecutionException | TimeoutException failed) {
+            Log.w("PebbleFirmware", "Could not pause Pebble for backup", failed);
+        } finally {
+            if (result != null) {
+                result.cancel(false);
+            }
+        }
+        return false;
+    }
+
+    private void runMonitorCommand(String action) throws IOException {
+        try {
+            monitor.execute(action, null);
+        } catch (IOException failed) {
+            fail(failed);
+            throw failed;
+        }
+    }
+
     @Override public void close() {
         if (closed) return;
         closed = true; ready = false;

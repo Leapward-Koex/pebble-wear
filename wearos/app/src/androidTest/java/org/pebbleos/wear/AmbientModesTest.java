@@ -11,6 +11,7 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import com.google.android.gms.wearable.DataMap;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.pebbleos.bridge.AmbientStyle;
 import static org.junit.Assert.*;
 import static org.pebbleos.bridge.WatchOptions.*;
 
@@ -74,6 +75,33 @@ public final class AmbientModesTest {
         assertEquals(0, litPixels(hidden));
         assertTrue(litPixels(restored) > 0);
         assertTrue(litPixels(clock) > 0);
+        assertLowBitSafe(clock);
+    }
+
+    @Test public void customLayoutsStayInsideRoundDisplayAndRespectLowBitOverride() {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var colour = image();
+        var lowBit = image();
+        instrumentation.runOnMainSync(() -> {
+            var view = new PebbleView(instrumentation.getTargetContext(), ignored -> {});
+            view.layout(0, 0, SIDE, SIDE);
+            view.ambient(true);
+            for (var layout : AmbientStyle.Layout.values()) {
+                String style = layout.name() + "|PIXEL|MINT|DAY_DATE|America/New_York";
+                view.ambientOptions(AOD_MINIMAL, true, true, style);
+                view.ambientCapabilities(false, true);
+                render(view, colour);
+                view.ambientCapabilities(true, true);
+                render(view, lowBit);
+                assertFalse(colour.sameAs(lowBit));
+                int lit = litPixels(lowBit);
+                assertTrue(lit > 0 && lit < SIDE * SIDE / 5);
+                assertLowBitSafe(lowBit);
+            }
+        });
+    }
+
+    private static void assertLowBitSafe(Bitmap clock) {
         int radius = SIDE / 2 - 10;
         int[] row = new int[SIDE];
         for (int vertical = 0; vertical < SIDE; vertical++) {
@@ -119,6 +147,7 @@ public final class AmbientModesTest {
             read.putString(COMMAND, "read");
             var defaults = WatchLink.applyOptions(context, read);
             assertEquals(AOD_MINIMAL, defaults.getString(AOD_MODE));
+            assertEquals(AmbientStyle.DEFAULT, defaults.getString(AmbientStyle.KEY));
             assertEquals(DEFAULT_AOD_DATE, defaults.getBoolean(AOD_DATE, !DEFAULT_AOD_DATE));
             assertEquals(DEFAULT_AOD_BATTERY, defaults.getBoolean(AOD_BATTERY, !DEFAULT_AOD_BATTERY));
 
@@ -143,6 +172,25 @@ public final class AmbientModesTest {
             assertEquals(AOD_OFF, saved.getString(AOD_MODE));
             assertEquals(!DEFAULT_AOD_DATE, saved.getBoolean(AOD_DATE, DEFAULT_AOD_DATE));
             assertEquals(!DEFAULT_AOD_BATTERY, saved.getBoolean(AOD_BATTERY, DEFAULT_AOD_BATTERY));
+
+            var custom = new DataMap();
+            String style = "STACKED|MONO|AMBER|NUMERIC|Asia/Tokyo";
+            custom.putString(COMMAND, AmbientStyle.KEY);
+            custom.putString(AmbientStyle.KEY, style);
+            custom.putBoolean(AOD_DATE, true);
+            assertThrows(IllegalArgumentException.class, () -> WatchLink.applyOptions(context, custom));
+            custom.putBoolean(AOD_BATTERY, false);
+            var reply = WatchLink.applyOptions(context, DataMap.fromByteArray(custom.toByteArray()));
+            assertEquals(style, reply.getString(AmbientStyle.KEY));
+            assertTrue(reply.getBoolean(AOD_DATE));
+            assertFalse(reply.getBoolean(AOD_BATTERY));
+            custom.putString(AmbientStyle.KEY, "invalid");
+            custom.putBoolean(AOD_DATE, false);
+            assertThrows(IllegalArgumentException.class, () -> WatchLink.applyOptions(context, custom));
+            saved = WatchLink.applyOptions(context, read);
+            assertEquals(style, saved.getString(AmbientStyle.KEY));
+            assertTrue(saved.getBoolean(AOD_DATE));
+            assertEquals(AOD_OFF, saved.getString(AOD_MODE));
         } finally {
             context.deleteSharedPreferences(preferenceFile);
         }

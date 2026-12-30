@@ -39,6 +39,7 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.wear.ambient.AmbientModeSupport;
 import org.pebbleos.bridge.WatchOptions;
+import org.pebbleos.bridge.AmbientStyle;
 import org.pebbleos.bridge.ui.Ui;
 import org.pebbleos.wear.DisplayPolicy.Screen;
 import java.io.IOException;
@@ -108,7 +109,7 @@ public final class MainActivity extends FragmentActivity
             applyDisplayOptions();
         }
         if (key == null || WatchOptions.AOD_MODE.equals(key) || WatchOptions.AOD_DATE.equals(key)
-                || WatchOptions.AOD_BATTERY.equals(key)) {
+                || WatchOptions.AOD_BATTERY.equals(key) || AmbientStyle.KEY.equals(key)) {
             applyAmbientOptions();
         }
     };
@@ -145,7 +146,8 @@ public final class MainActivity extends FragmentActivity
         String previous = view.ambientMode();
         view.ambientOptions(runtimeOptions.getString(WatchOptions.AOD_MODE, WatchOptions.DEFAULT_AOD_MODE),
                 runtimeOptions.getBoolean(WatchOptions.AOD_DATE, WatchOptions.DEFAULT_AOD_DATE),
-                runtimeOptions.getBoolean(WatchOptions.AOD_BATTERY, WatchOptions.DEFAULT_AOD_BATTERY));
+                runtimeOptions.getBoolean(WatchOptions.AOD_BATTERY, WatchOptions.DEFAULT_AOD_BATTERY),
+                runtimeOptions.getString(AmbientStyle.KEY, AmbientStyle.DEFAULT));
         if (screen == Screen.AMBIENT && !previous.equals(view.ambientMode())) {
             updateSurface();
         }
@@ -458,6 +460,9 @@ public final class MainActivity extends FragmentActivity
     }
 
     @Override protected void onDestroy() {
+        if (view != null) {
+            PassiveDiagnostics.display(this, false, false, null);
+        }
         if (pebbleDialog != null) pebbleDialog.dismiss();
         releaseKeys();
         displayHandler.removeCallbacksAndMessages(null);
@@ -471,7 +476,8 @@ public final class MainActivity extends FragmentActivity
     }
 
     private boolean dailyMode() {
-        return !GuestSessionService.keepRunning(this) && !getIntent().getBooleanExtra("alarm", false);
+        return !GuestSessionService.keepRunning(this) && !RuntimeBridge.INSTANCE.appSession()
+                && !getIntent().getBooleanExtra("alarm", false);
     }
 
     private void requestIdleWatchface() {
@@ -557,6 +563,7 @@ public final class MainActivity extends FragmentActivity
     private void updateSurface() {
         boolean interactive = screen == Screen.INTERACTIVE;
         boolean ambient = screen == Screen.AMBIENT;
+        PassiveDiagnostics.display(this, interactive, ambient, view.ambientMode());
         boolean needsFirmware = interactive || (ambient && view.faceAmbient());
         if (needsFirmware && !startFirmware()) {
             return;

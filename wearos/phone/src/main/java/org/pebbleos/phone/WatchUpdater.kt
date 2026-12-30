@@ -21,6 +21,7 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.pebbleos.bridge.WatchOptions
+import org.pebbleos.bridge.BackupWire
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -54,6 +55,7 @@ internal data class WatchUpdateState(
     val bundledVersion: Int = 0,
     val checking: Boolean = false,
     val progress: Int? = null,
+    val backingUp: Boolean = false,
     val awaitingApproval: Boolean = false,
     val interrupted: Boolean = false,
     val saving: Boolean = false,
@@ -69,6 +71,7 @@ internal data class WatchUpdateState(
 
     val transferStatus: String
         get() = when {
+            backingUp -> "Backing up before update · ${progress ?: 0}%"
             progress == 100 -> "Verifying watch update…"
             progress != null -> "Sending watch update · $progress%"
             awaitingApproval -> "Approve update on your watch"
@@ -89,6 +92,7 @@ internal data class WatchUpdateState(
 }
 
 internal class WatchUpdater(private val application: Application) : AndroidViewModel(application) {
+    val backups = PhoneBackups(application, viewModelScope)
     private val current = MutableStateFlow(WatchUpdateState())
     val state = current.asStateFlow()
     private var selected: String? = null
@@ -100,6 +104,7 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
     private var verifyUntil = 0L
 
     fun select(node: String?) {
+        backups.select(node)
         if (selected != node) {
             check?.cancel()
             cancel()
@@ -226,10 +231,29 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
         if (!visible || !current.value.canSend || transfer?.isActive == true) {
             return
         }
+        if (backups.state.value.busy) {
+            current.value = current.value.copy(notice = "Wait for the backup operation to finish.")
+            return
+        }
+        val protect = backups.state.value.automatic && current.value.options?.getInt(BackupWire.SCHEMA) == BackupWire.VERSION
         check?.cancel()
-        current.value = current.value.copy(progress = 0, interrupted = false, notice = "")
+        current.value = current.value.copy(progress = 0, backingUp = protect, interrupted = false, notice = "")
         transfer = viewModelScope.launch {
             try {
+                if (protect) {
+                    try {
+                        backups.beforeUpdate(node) { percent ->
+                            current.value = current.value.copy(progress = percent)
+                        }
+                    } catch (_: Exception) {
+                        currentCoroutineContext().ensureActive()
+                        current.value = current.value.copy(progress = null, backingUp = false,
+                            notice = "Backup failed. No update was sent. Retry with Pebble open, or turn off automatic backups in Backup & restore.")
+                        return@launch
+                    }
+                    currentCoroutineContext().ensureActive()
+                    current.value = current.value.copy(progress = 0, backingUp = false)
+                }
                 val sender = WatchUpdateTransfer(application)
                 connection = sender
                 val message = sender.send(node, bundle) { percent ->
@@ -260,7 +284,7 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
         connection?.close()
         transfer?.cancel()
         if (current.value.progress != null) {
-            current.value = current.value.copy(progress = null, notice = "Transfer cancelled. Tap Update watch to resume.")
+            current.value = current.value.copy(progress = null, backingUp = false, notice = "Transfer cancelled. Tap Update watch to resume.")
         }
     }
 

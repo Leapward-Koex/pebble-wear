@@ -147,6 +147,21 @@ public final class FirmwareService extends Service implements NativeEngine.Event
             });
             return true;
         }
+        @Override public boolean snapshotFlash(ParcelFileDescriptor destination) {
+            if (destination == null) {
+                return false;
+            }
+            if (engine instanceof QemuEngine emulator && !installPending.get()) {
+                return emulator.snapshotFlash(destination);
+            }
+            try {
+                destination.close();
+            } catch (IOException ignored) {}
+            return false;
+        }
+        @Override public boolean stopForRestore() {
+            return engine instanceof QemuEngine emulator && !installPending.get() && emulator.stopForRestore();
+        }
         @Override public void terminate() { Process.killProcess(Process.myPid()); }
         @Override public Bundle diagnostics(boolean ending) {
             if (engine instanceof QemuEngine emulator && emulator.nativeReady()) {

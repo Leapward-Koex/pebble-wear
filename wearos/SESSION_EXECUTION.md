@@ -3,8 +3,10 @@
 By default, the guest returns to its watch face on display sleep or after 60
 seconds without interaction. Once the screen sleeps, the guest parks between
 ambient snapshots. When the display is off, Android stops requesting snapshots.
-Pebble releases the idle wake lock when the firmware confirms it is already at
-the watch face or draws the first face frame. An ambient capture can take over
+When the current foreground is a confirmed watchface, the host skips the
+return request and its wake lock. For other apps and unknown foregrounds,
+Pebble releases the idle wake lock when the firmware confirms the face or
+draws the first face frame. An ambient capture can take over
 that wake lock immediately. If the watch wakes before then, it cancels the
 idle capture and resumes the same ARM guest. The view can show its retained
 frame while live updates resume. Starting and recovery messages are for a
@@ -14,6 +16,22 @@ Turn on **Keep apps running with screen off** in the phone companion to start a
 continuous session when opening Pebble. Its foreground service and partial CPU
 wake lock keep callbacks ticking while the Android activity is hidden or
 ambient. Android skips deferred worker jobs during that session.
+
+## Keeping individual apps running
+
+Leave **Keep apps running with screen off** off. Open the desired Pebble app on
+the watch and tap **Refresh** in **Settings → Watch behavior** on the phone.
+Under **Keep selected apps running**, tick the last app you opened and save.
+Repeat for other apps. The list holds up to 24 names. Apps with identical
+display names share a choice.
+
+The watch starts a session when a selected app is identified while you are
+using Pebble. It ends the session on exit, loss of app identity or removal from
+the list. The last name shown on the phone helps you choose an app. Only the
+live foreground can start a session. Enabling the global switch overrides the
+list without deleting it.
+
+## Session controls
 
 The session notification offers Pause and registers the running watch screen as
 an Ongoing Activity. On supported Wear OS versions, this can keep Pebble visible
@@ -55,3 +73,18 @@ Pebble app. Continuous sessions keep its timers running.
 References:
 - https://developer.android.com/training/monitoring-device-state/doze-standby
 - https://developer.android.com/develop/background-work/services/fgs/service-types
+
+## Short background events
+
+**Sleep sooner after phone activity** is experimental and off by default.
+An awake guest gets at least 900 ms after an incoming phone frame and 500 ms
+after an outgoing reply. The usual 1,500 ms still applies while starting,
+reconnecting or waking a parked guest. Messages extend any shorter deadline.
+They cannot shorten an existing one. Turn the setting off if sync becomes
+unreliable.
+
+Alarms and snoozes retain a 30-second window until Pebble confirms dismissal
+or snooze. Acknowledgement leaves up to one second to finish. Overlapping
+alerts, worker deadlines, transfers and interactive sessions keep their own
+wake time. These changes leave the guest firmware and the interactive frame
+rate target unchanged.

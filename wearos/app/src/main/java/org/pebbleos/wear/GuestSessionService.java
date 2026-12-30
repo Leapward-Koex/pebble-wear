@@ -38,6 +38,10 @@ public final class GuestSessionService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        if (!keepRunning(this) && !RuntimeBridge.INSTANCE.appSession()) {
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
         Intent display = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent open = PendingIntent.getActivity(this, NOTIFICATION, display,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -62,7 +66,9 @@ public final class GuestSessionService extends Service {
     }
     @Override public IBinder onBind(Intent intent) { return null; }
     @Override public void onDestroy() {
-        RuntimeBridge.INSTANCE.continuous(false);
+        if (RuntimeBridge.INSTANCE.continuous()) {
+            RuntimeBridge.INSTANCE.continuous(false);
+        }
         if (wake != null && wake.isHeld()) wake.release();
         super.onDestroy();
     }

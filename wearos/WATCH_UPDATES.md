@@ -12,6 +12,34 @@ The transfer uses the Wear Data Layer independently of the phone relay. The watc
 
 Phone and watch versions can differ after a phone-only release. The update screen compares the installed watch build with the watch APK included in the phone. For example, phone build 25 can carry watch build 24. A watch running build 24 is already up to date, and a watch running build 23 can update to build 24.
 
+## Backup and restore
+
+The phone saves a verified backup before sending an update to a watch that
+supports backups. The first upgrade from build 27 cannot do this. On build 28
+or later, use **Settings → Backup & restore → Back up now** to take the first
+copy. If an automatic backup fails, the update stops. You can retry, or turn
+off **Back up before updating** for that watch.
+
+The watch pauses QEMU only for the local copy of its persistent flash.
+A backup includes installed Pebble apps, watchfaces, their persistent data,
+appearance profiles, gestures, sleep preferences and the Minimal clock style.
+It excludes live RAM, Android permissions, phone pairing and the separate
+Android health history database. Timers or unsaved changes in RAM may be lost.
+
+The phone keeps one manual, one pre-update and one imported copy for each
+watch. Each successful save replaces the copy in that slot. Export to
+**Files or Drive** to keep more versions or before uninstalling the phone app.
+Drive is available when its document provider is enabled. The .pwb files are
+compressed and checksummed but unencrypted. Keep them private and restore
+only files you trust.
+
+Importing a file only stores a verified copy on the phone. **Restore to watch**
+requires confirmation, a working emulator and matching Pebble firmware assets.
+It replaces the current flash and settings, then restarts Pebble. Make a
+separate copy of your current state first. Keep the devices together until
+completion. If the connection drops during final confirmation, check the watch
+before retrying.
+
 ## Packaging
 
 Build both release variants with the same version name and increasing version code. Align and sign the watch APK first. Run this from the repository root before aligning and signing the phone APK.

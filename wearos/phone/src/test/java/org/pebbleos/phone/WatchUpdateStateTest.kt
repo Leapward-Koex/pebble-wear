@@ -13,6 +13,14 @@ class WatchUpdateStateTest {
     private val update = WatchUpdateState(installed = 23, bundledVersion = 24)
 
     @Test
+    fun preUpdateBackupIsDistinctFromApkTransfer() {
+        val saving = update.copy(backingUp = true, progress = 64)
+        assertFalse(saving.canSend)
+        assertEquals("Backing up before update · 64%", saving.transferStatus)
+        assertTrue(saving.copy(progress = null, backingUp = false).canSend)
+    }
+
+    @Test
     fun overviewDistinguishesTransfersApprovalAndVerifiedInstall() {
         assertEquals("Update available · Build 23 → 24", update.summary)
         assertEquals("Sending watch update · 39%", update.copy(progress = 39).summary)

@@ -1,0 +1,168 @@
+package org.pebbleos.bridge;
+
+import java.io.*;
+import java.nio.file.Files;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import static org.junit.Assert.*;
+
+public class BackupWireTest {
+    @Rule public TemporaryFolder directory = new TemporaryFolder();
+    private static final String KERNEL = "a".repeat(64);
+    private static final String TEMPLATE = "b".repeat(64);
+    private static final Map<String, Object> SETTINGS = Map.of(
+            WatchOptions.TOUCH_ONLY, true, WatchOptions.AOD_DATE, false, AmbientStyle.KEY, AmbientStyle.DEFAULT,
+            WatchOptions.GESTURE_UP, "menu", WatchOptions.SPACING, 6, "profile.Snow", "area,paper,6",
+            WatchOptions.RUNNING_APPS, Set.of("Run", "Timer"), WatchOptions.ADAPTIVE_SLEEP, true);
+
+    private File image() throws IOException {
+        File flash = directory.newFile();
+        try (var data = new RandomAccessFile(flash, "rw")) {
+            data.setLength(BackupArchive.FLASH_BYTES);
+            byte[] prefix = new byte[256 * 1024];
+            new Random(42).nextBytes(prefix);
+            data.write(prefix);
+            data.seek(BackupArchive.FLASH_BYTES - 1);
+            data.write(13);
+        }
+        return flash;
+    }
+
+    @Test public void settingsFilterSecretsAndRejectInvalidEntries() throws Exception {
+        var local = new HashMap<>(SETTINGS);
+        local.put(WatchOptions.CONNECTION, true);
+        local.put("worker", 42);
+        local.put("stagedWatchDigest", "local only");
+        assertEquals(SETTINGS, BackupSettings.decode(BackupSettings.encode(local)));
+        for (Map<String, ?> invalid : List.of(Map.of(WatchOptions.SPACING, 21),
+                Map.of(WatchOptions.RUNNING_APPS, Set.of("")), Map.of(WatchOptions.AOD_MODE, "bad"),
+                Map.of("profile.Snow", "area,paper,-1"), Map.of(AmbientStyle.KEY, "bad"))) {
+            assertThrows(IOException.class, () -> BackupSettings.encode(invalid));
+        }
+        var unknown = new ByteArrayOutputStream();
+        var data = new DataOutputStream(unknown);
+        data.writeInt(1);
+        data.writeUTF(WatchOptions.CONNECTION);
+        data.writeBoolean(true);
+        assertThrows(IOException.class, () -> BackupSettings.decode(unknown.toByteArray()));
+    }
+
+    @Test public void damagedOrIncompatibleArchiveCannotBeRestored() throws Exception {
+        File archive = directory.newFile();
+        File staging = directory.newFile();
+        BackupArchive.write(archive, image(), KERNEL, TEMPLATE, BackupSettings.encode(SETTINGS));
+        BackupWire.verify(archive);
+        assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, TEMPLATE, TEMPLATE));
+        assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, KERNEL));
+        assertEquals(0, staging.length());
+        try (var data = new RandomAccessFile(archive, "rw")) {
+            long length = data.length();
+            data.seek(length);
+            data.write(0);
+            assertThrows(IOException.class, () -> BackupWire.verify(archive));
+            data.setLength(length);
+            data.seek(0);
+            int first = data.read();
+            data.seek(0);
+            data.write(first ^ 1);
+            assertThrows(IOException.class, () -> BackupWire.verify(archive));
+            data.seek(0);
+            data.write(first);
+            data.setLength(length - 1);
+            assertThrows(IOException.class, () -> BackupWire.verify(archive));
+        }
+    }
+
+    @Test public void roundTripKeepsAllFlashAndSettings() throws Exception {
+        var watch = new TestWatch();
+        var archive = new File(directory.getRoot(), "backup.pwb");
+        AtomicInteger progress = new AtomicInteger();
+        exchange(watch, (input, output) -> BackupWire.backup(input, output, archive, progress::set));
+        assertEquals(100, progress.getAndSet(0));
+        assertTrue(archive.length() < BackupArchive.FLASH_BYTES);
+        assertFalse(watch.committed);
+        exchange(watch, (input, output) -> BackupWire.restore(input, output, archive, progress::set));
+        assertEquals(100, progress.get());
+        assertTrue(watch.committed);
+        assertEquals(SETTINGS, watch.preferences);
+        assertEquals(UpdateWire.sha256(watch.flash), UpdateWire.sha256(watch.staging));
+    }
+
+    @Test public void disconnectAfterValidationDoesNotCommit() throws Exception {
+        var watch = new TestWatch();
+        var backup = directory.newFile();
+        watch.snapshot(backup);
+        var phone = new ByteArrayOutputStream();
+        byte[] success = {1, 1, 2};
+        BackupWire.restore(new DataInputStream(new ByteArrayInputStream(success)),
+                new DataOutputStream(phone), backup, null);
+        var truncated = new DataInputStream(new ByteArrayInputStream(phone.toByteArray(), 0, phone.size() - 4));
+        var replies = new DataOutputStream(new ByteArrayOutputStream());
+        assertThrows(IOException.class, () -> BackupWire.serve(truncated, replies, directory.newFile(), watch));
+        assertEquals(SETTINGS, watch.preferences);
+        assertFalse(watch.committed);
+    }
+
+    @Test public void invalidOrInterruptedTransfersNeverReplaceSavedBackup() throws Exception {
+        var archive = new File(directory.getRoot(), "backup.pwb");
+        var request = new DataOutputStream(new ByteArrayOutputStream());
+        for (int length : new int[] {-1, 100, BackupWire.MAX_BYTES + 1}) {
+            var reply = new ByteArrayOutputStream();
+            var watch = new DataOutputStream(reply);
+            watch.writeByte(1);
+            watch.writeInt(length);
+            var input = new DataInputStream(new ByteArrayInputStream(reply.toByteArray()));
+            assertThrows(IOException.class, () -> BackupWire.backup(input, request, archive, null));
+            assertFalse(archive.exists());
+        }
+        Files.write(archive.toPath(), new byte[]{42});
+        assertThrows(IOException.class, () -> BackupWire.backup(null, request, archive, null));
+        assertArrayEquals(new byte[]{42}, Files.readAllBytes(archive.toPath()));
+    }
+
+    private final class TestWatch implements BackupWire.Watch {
+        final File flash = image();
+        final File staging = directory.newFile();
+        Map<String, Object> preferences;
+        boolean committed;
+
+        TestWatch() throws IOException {}
+
+        @Override public void snapshot(File target) throws IOException {
+            BackupArchive.write(target, flash, KERNEL, TEMPLATE, BackupSettings.encode(SETTINGS));
+        }
+
+        @Override public void prepare(File source) throws IOException {
+            preferences = BackupSettings.decode(BackupArchive.extract(source, staging, KERNEL, TEMPLATE));
+        }
+
+        @Override public void commit() {
+            committed = true;
+        }
+    }
+
+    private interface Transfer {
+        void run(DataInputStream input, DataOutputStream output) throws IOException;
+    }
+
+    private void exchange(TestWatch watch, Transfer operation) throws Exception {
+        try (var watchEnd = new PipedInputStream(128 * 1024);
+             var phoneEnd = new PipedInputStream(128 * 1024);
+             var requests = new DataOutputStream(new PipedOutputStream(watchEnd));
+             var replies = new DataOutputStream(new PipedOutputStream(phoneEnd))) {
+            FutureTask<Void> server = new FutureTask<>(() -> {
+                try (replies) {
+                    BackupWire.serve(new DataInputStream(watchEnd), replies, directory.newFile(), watch);
+                }
+                return null;
+            });
+            new Thread(server).start();
+            operation.run(new DataInputStream(phoneEnd), requests);
+            server.get(10, TimeUnit.SECONDS);
+        }
+    }
+}

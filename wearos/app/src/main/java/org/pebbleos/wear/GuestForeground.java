@@ -256,7 +256,7 @@ final class GuestForeground implements Closeable {
                         pending = null;
                         notifyAll();
                     } else if (exited && queried == generation && answer != -1) {
-                        report.accept(answer, answer == 1 ? appName : "");
+                        report.accept(answer, appName);
                     }
                     runLine = idleLine = null;
                 }

@@ -39,6 +39,10 @@ public final class WatchOptions {
     public static final boolean DEFAULT_AOD_DATE = true;
     public static final boolean DEFAULT_AOD_BATTERY = false;
     public static final String KEEP_RUNNING = "keepRunning";
+    public static final String RUNNING_APPS = "runningApps";
+    public static final String ACTIVE_APP = "activeApp";
+    public static final String ADAPTIVE_SLEEP = "adaptiveSleep";
+    public static final int MAX_RUNNING_APPS = 24;
     public static final String CONNECTION = "phone";
     public static final String REVIEW_PERMISSIONS = "reviewPermissions";
     public static final String DEFAULT_DISPLAY = "smooth";
