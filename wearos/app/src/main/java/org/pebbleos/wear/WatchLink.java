@@ -170,6 +170,7 @@ public final class WatchLink extends WearableListenerService {
         reply.putDataMap(WatchOptions.PROFILES, DisplayProfiles.all(prefs));
         var metrics = context.getResources().getDisplayMetrics();
         reply.putInt(WatchOptions.PANEL_SIZE, Math.min(metrics.widthPixels, metrics.heightPixels));
+        reply.putInt(WatchOptions.SPACING_LIMIT, WatchOptions.MAX_SPACING);
         reply.putBoolean(WatchOptions.TOUCH_ONLY, prefs.getBoolean(WatchOptions.TOUCH_ONLY, WatchOptions.DEFAULT_TOUCH_ONLY));
         reply.putString(WatchOptions.DISPLAY, prefs.getString(WatchOptions.DISPLAY, RenderPolicy.DEFAULT_MODE));
         reply.putString(WatchOptions.SCALING, prefs.getString(WatchOptions.SCALING, WatchOptions.DEFAULT_SCALING));

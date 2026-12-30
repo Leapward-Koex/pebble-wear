@@ -39,7 +39,9 @@ public class BackupWireTest {
         local.put("worker", 42);
         local.put("stagedWatchDigest", "local only");
         assertEquals(SETTINGS, BackupSettings.decode(BackupSettings.encode(local)));
-        for (Map<String, ?> invalid : List.of(Map.of(WatchOptions.SPACING, 21),
+        var wide = Map.of(WatchOptions.SPACING, WatchOptions.MAX_SPACING, "profile.Snow", "area,paper,39");
+        assertEquals(wide, BackupSettings.decode(BackupSettings.encode(wide)));
+        for (Map<String, ?> invalid : List.of(Map.of(WatchOptions.SPACING, WatchOptions.MAX_SPACING + 1),
                 Map.of(WatchOptions.RUNNING_APPS, Set.of("")), Map.of(WatchOptions.AOD_MODE, "bad"),
                 Map.of("profile.Snow", "area,paper,-1"), Map.of(AmbientStyle.KEY, "bad"))) {
             assertThrows(IOException.class, () -> BackupSettings.encode(invalid));

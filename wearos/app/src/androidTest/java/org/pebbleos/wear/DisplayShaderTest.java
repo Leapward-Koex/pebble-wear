@@ -23,29 +23,34 @@ public final class DisplayShaderTest {
             int[] palette = "raw".equals(colour) ? null : PebblePalette.create(colour);
             DisplayShader shader = new DisplayShader(palette);
             frame.setPixels(pixels, 0, 260, 0, 0, 260, 260);
-            check(shader, frame, pixels, palette, 1, 260, 432, "area");
-            check(shader, frame, pixels, palette, 1, 180, 360, "double");
+            check(shader, frame, pixels, palette, 1, 260, 432, "area", 6);
+            check(shader, frame, pixels, palette, 1, 180, 480, "area", 0);
+            check(shader, frame, pixels, palette, 1, 180, 480, "area", 6);
+            check(shader, frame, pixels, palette, 1, 180, 480, "area", 38);
+            check(shader, frame, pixels, palette, 1, 180, 360, "double", 50);
             for (int index = 0; index < pixels.length; index++) {
                 pixels[index] ^= 0xffffff;
             }
             frame.setPixels(pixels, 0, 260, 0, 0, 260, 260);
-            check(shader, frame, pixels, palette, 2, 180, 360, "double");
-            check(shader, frame, pixels, palette, 2, 260, 394, "full");
+            check(shader, frame, pixels, palette, 2, 180, 360, "double", 50);
+            check(shader, frame, pixels, palette, 2, 180, 432, "nearest", 20);
+            check(shader, frame, pixels, palette, 2, 180, 354, "full", 6);
+            check(shader, frame, pixels, palette, 2, 260, 394, "full", 6);
         }
     }
 
     private static void check(DisplayShader shader, Bitmap frame, int[] pixels, int[] palette,
-                              long version, int side, int size, String mode) {
+                              long version, int side, int size, String mode, int spacing) {
         Picture picture = new Picture();
         Canvas canvas = picture.beginRecording(size, size);
-        shader.draw(canvas, frame, version, new RectF(0, 0, size, size), side, size, mode, 6);
+        shader.draw(canvas, frame, version, new RectF(0, 0, size, size), side, size, mode, spacing);
         picture.endRecording();
         Bitmap hardware = Bitmap.createBitmap(picture, size, size, Bitmap.Config.HARDWARE);
         Bitmap result = hardware.copy(Bitmap.Config.ARGB_8888, false);
         int[] actual = new int[size * size];
         result.getPixels(actual, 0, size, 0, 0, size, size);
         int[] samples = side == 180 ? LegacyFrame.sampleIndices() : null;
-        int[] expected = new PixelScaler(side, size, mode, 6).render(pixels, samples, palette);
+        int[] expected = new PixelScaler(side, size, mode, spacing).render(pixels, samples, palette);
         for (int index = 0; index < actual.length; index++) {
             for (int shift = 0; shift < 32; shift += 8) {
                 int difference = ((expected[index] >>> shift) & 255) - ((actual[index] >>> shift) & 255);

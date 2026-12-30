@@ -57,14 +57,15 @@ public final class DisplayOptionsTest {
             assertEquals(filter, roundTrip(colour).getString(COLOUR));
         }
         var spacing = command(SPACING);
-        for (int percent = 0; percent <= 20; percent++) {
+        assertEquals(MAX_SPACING, defaults.getInt(SPACING_LIMIT));
+        for (int percent = 0; percent <= MAX_SPACING; percent++) {
             spacing.putInt(SPACING, percent);
             assertEquals(percent, roundTrip(spacing).getInt(SPACING, -1));
         }
         var saved = roundTrip(command("read"));
         assertEquals("triple", saved.getString(SCALING));
         assertEquals("mono", saved.getString(COLOUR));
-        assertEquals(20, saved.getInt(SPACING, -1));
+        assertEquals(MAX_SPACING, saved.getInt(SPACING, -1));
         assertEquals("balanced", saved.getString(DISPLAY));
         assertEquals(AOD_PEBBLE, saved.getString(AOD_MODE));
         assertTrue(saved.getBoolean(AOD_BATTERY));
@@ -98,7 +99,7 @@ public final class DisplayOptionsTest {
             assertThrows(IllegalArgumentException.class, () -> roundTrip(request));
         }
         var spacing = command(SPACING);
-        for (int percent : new int[]{-1, 21}) {
+        for (int percent : new int[]{-1, MAX_SPACING + 1}) {
             spacing.putInt(SPACING, percent);
             assertThrows(IllegalArgumentException.class, () -> roundTrip(spacing));
         }

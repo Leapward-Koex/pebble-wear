@@ -59,6 +59,7 @@ final class DisplayShader {
     private final Paint paint = new Paint();
     private int sourceSize;
     private int outputSize;
+    private int axisSpacing;
     private String mode;
     private long generation = Long.MIN_VALUE;
 
@@ -100,11 +101,12 @@ final class DisplayShader {
 
     void draw(Canvas canvas, Bitmap frame, long version, RectF display, int side, int size,
               String scaling, int spacing) {
-        if (sourceSize != side || outputSize != size || !scaling.equals(mode)) {
+        if (sourceSize != side || outputSize != size || !scaling.equals(mode) || axisSpacing != spacing) {
             shader.setInputBuffer("axis", nearest(axisBitmap(side, size, scaling, spacing)));
             shader.setFloatUniform("size", size);
             sourceSize = side;
             outputSize = size;
+            axisSpacing = spacing;
             mode = scaling;
         }
         if (generation != version) {

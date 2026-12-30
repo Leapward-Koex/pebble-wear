@@ -22,9 +22,32 @@ class DisplayStyleTest {
     }
 
     @Test fun ignoresInvalidPresets() {
-        for (data in listOf(null, "", "area//0", "full/raw/-1", "area/paper/21", "invalid/paper/6", "area/raw/3/4")) {
+        for (data in listOf(null, "", "area//0", "full/raw/-1", "area/paper/51", "invalid/paper/6", "area/raw/3/4")) {
             assertNull(DisplayStyle.decode(data))
         }
+    }
+
+    @Test fun existingGapPresetsExposePixelWidthWithoutChangingTheirStoredValue() {
+        val original = DisplayStyle.decode("area/paper/6")!!
+        assertEquals(94, original.pixelWidth)
+        for (width in 50..100) {
+            val style = original.withPixelWidth(width)
+            assertEquals(width, style.pixelWidth)
+            assertEquals("area/paper/${100 - width}", style.encode())
+        }
+    }
+
+    @Test fun sampleUsesPanelScaleAndDoesNotSplitDuplicatedLegacyPixels() {
+        for (panel in listOf(432, 480)) {
+            for (mode in listOf("area", "nearest", "full", "inset")) {
+                assertEquals(panel / 180.0, DisplaySample.pixelPitch(panel, mode, 6, true), 0.00001)
+            }
+            assertEquals(panel / 260.0, DisplaySample.pixelPitch(panel, "full", 0, false), 0.00001)
+            assertEquals(2.0, DisplaySample.pixelPitch(panel, "double", 6, false), 0.0)
+            assertEquals(3.0, DisplaySample.pixelPitch(panel, "triple", 6, false), 0.0)
+        }
+        assertEquals(354 / 180.0, DisplaySample.pixelPitch(432, "inset", 20, false), 0.00001)
+        assertEquals(394 / 180.0, DisplaySample.pixelPitch(480, "inset", 20, false), 0.00001)
     }
 
     @Test fun previewRespondsToEachControl() {

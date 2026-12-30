@@ -5,11 +5,14 @@ import android.app.Dialog
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.Window
+import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -17,7 +20,9 @@ import android.widget.SeekBar
 import android.widget.Toast
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.gms.wearable.DataMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -66,8 +71,10 @@ class DisplayEditor : DialogFragment() {
     private val activeFace by lazy { options.getString(WatchOptions.ACTIVE_FACE).orEmpty() }
     private val panelSize by lazy { options.getInt(WatchOptions.PANEL_SIZE).takeIf { it in 260..800 } ?: 480 }
     private val touchOnly by lazy { options.getBoolean(WatchOptions.TOUCH_ONLY) }
+    private val spacingLimit by lazy { DisplayStyle.spacingLimit(options) }
     private var face = ""
     private var draft = DisplayStyle()
+    private var zoomed = false
     private val preview = MutableStateFlow<DisplayStyle?>(draft)
     private var rendering: Job? = null
     private lateinit var controls: LinearLayout
@@ -77,12 +84,14 @@ class DisplayEditor : DialogFragment() {
     override fun onSaveInstanceState(state: Bundle) {
         state.putString("face", face)
         state.putString("draft", draft.encode())
+        state.putBoolean("zoomed", zoomed)
         super.onSaveInstanceState(state)
     }
 
     override fun onCreateDialog(state: Bundle?): Dialog {
         face = state?.getString("face").orEmpty()
         draft = DisplayStyle.decode(state?.getString("draft")) ?: current()
+        zoomed = state?.getBoolean("zoomed") == true
         val context = requireContext()
         val root = Ui.column(context)
         val inset = dp(context, 14)
@@ -90,8 +99,10 @@ class DisplayEditor : DialogFragment() {
         root.setBackgroundColor(context.getColor(PAPER))
         val scrollBody = Ui.column(context)
         val height = resources.configuration.screenHeightDp
-        val header = if (height < 560 || resources.configuration.fontScale > 1.4f) { scrollBody } else { root }
-        add(header, title(context, "Display appearance", 21, INK), 10)
+        val header = if (height < 600 || resources.configuration.fontScale > 1.3f) { scrollBody } else { root }
+        val heading = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        heading.addView(title(context, "Display appearance", 21, INK), LinearLayout.LayoutParams(0, -2, 1f))
+        add(header, heading, 8)
         val image = ImageView(context).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -103,6 +114,27 @@ class DisplayEditor : DialogFragment() {
         }
         val space = minOf((height / 4).coerceIn(130, 215), resources.configuration.screenWidthDp - 72)
         val diameter = minOf(panelSize, dp(context, space))
+        lateinit var zoomButton: Button
+        fun updateZoom() {
+            zoomButton.text = if (zoomed) { "Full face" } else { "4× zoom" }
+            (image.drawable as? BitmapDrawable)?.setFilterBitmap(!zoomed)
+            if (zoomed) {
+                val offset = ((diameter - panelSize * 4) / 2).toFloat()
+                image.scaleType = ImageView.ScaleType.MATRIX
+                image.imageMatrix = Matrix().apply {
+                    setScale(4f, 4f)
+                    postTranslate(offset, offset)
+                }
+            } else {
+                image.scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+        }
+        zoomButton = button(context, "", SURFACE, FOREST, LINE) {
+            zoomed = !zoomed
+            updateZoom()
+        }
+        heading.addView(zoomButton, LinearLayout.LayoutParams(-2, -2))
+        updateZoom()
         header.addView(image, LinearLayout.LayoutParams(diameter, diameter).apply { gravity = Gravity.CENTER_HORIZONTAL })
         val caption = text(context, "", 13, MUTED).apply { gravity = Gravity.CENTER }
         add(header, caption, 8)
@@ -111,20 +143,24 @@ class DisplayEditor : DialogFragment() {
         val resolution = panelSize
         val hideButtons = touchOnly
         rendering = lifecycleScope.launch {
-            preview.collect { selection ->
-                val style = selection ?: current()
-                image.contentDescription = if (selection == null) { "Show preview" } else { "Compare with saved style" }
-                caption.text = if (selection == null) {
-                    "Saved style · Tap to return"
-                } else {
-                    "180 px sample on $panelSize px · Tap to compare"
-                }
-                val bitmap = withContext(Dispatchers.Default) {
-                    val pixels = DisplaySample.render(resolution, style.scaling, style.colour, style.spacing, hideButtons)
-                    Bitmap.createBitmap(pixels, resolution, resolution, Bitmap.Config.ARGB_8888)
-                }
-                if (selection == preview.value) {
-                    image.setImageBitmap(bitmap)
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                preview.collect { selection ->
+                    val style = selection ?: current()
+                    val bitmap = withContext(Dispatchers.Default) {
+                        val pixels = DisplaySample.render(resolution, style.scaling, style.colour, style.spacing, hideButtons)
+                        Bitmap.createBitmap(pixels, resolution, resolution, Bitmap.Config.ARGB_8888).apply {
+                            density = Bitmap.DENSITY_NONE
+                        }
+                    }
+                    if (selection == preview.value) {
+                        image.contentDescription = if (selection == null) { "Show preview" } else { "Compare with saved style" }
+                        caption.text = if (selection == null) {
+                            "Saved style · Tap to return"
+                        } else {
+                            "180 px sample on $panelSize px · Tap to compare"
+                        }
+                        image.setImageDrawable(BitmapDrawable(resources, bitmap).apply { setFilterBitmap(!zoomed) })
+                    }
                 }
             }
         }
@@ -156,7 +192,19 @@ class DisplayEditor : DialogFragment() {
         super.onDestroyView()
     }
 
+    private fun supportsWidth(style: DisplayStyle): Boolean {
+        if (style.spacing <= spacingLimit) {
+            return true
+        }
+        Toast.makeText(requireContext(), "Update the watch to use pixel widths below ${100 - spacingLimit}%.",
+            Toast.LENGTH_LONG).show()
+        return false
+    }
+
     private fun save(style: DisplayStyle?) {
+        if (style != null && !supportsWidth(style)) {
+            return
+        }
         val saved = profiles
         if (face.isNotEmpty() && style != null && saved != null && !saved.containsKey(face)
             && saved.size() >= WatchOptions.MAX_PROFILES) {
@@ -188,34 +236,47 @@ class DisplayEditor : DialogFragment() {
             }
             add(controls, row(context, "Apply to · $target", detail, ::chooseTarget), 8)
         }
-        val spacing = title(context, "", 16, INK)
+        val widthLabel = title(context, "", 16, INK)
+        val gapLabel = text(context, "", 14, MUTED)
         val slider = SeekBar(context).apply {
-            max = WatchOptions.MAX_SPACING
-            progress = draft.spacing
+            max = 100
+            min = 100 - spacingLimit
+            progress = draft.pixelWidth
             keyProgressIncrement = 1
             minimumHeight = dp(context, 44)
-            contentDescription = "Pixel spacing"
+            contentDescription = "Pixel width"
         }
-        fun showSpacing(value: Int) {
-            spacing.text = "Pixel spacing · $value%"
+        fun showWidth() {
+            widthLabel.text = "Pixel width · ${draft.pixelWidth}%"
+            val pitch = DisplaySample.pixelPitch(panelSize, draft.scaling, draft.spacing, touchOnly)
+            val gap = pitch * draft.spacing / 100
+            gapLabel.text = if (draft.spacing == 0) {
+                "No gap"
+            } else {
+                "%.2f px wide · %d%% gap (%.2f watch px)".format(pitch - gap, draft.spacing, gap)
+            }
             if (Build.VERSION.SDK_INT >= 30) {
-                slider.stateDescription = "$value%"
+                slider.stateDescription = "${draft.pixelWidth}%"
             }
         }
-        showSpacing(draft.spacing)
+        showWidth()
         slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(slider: SeekBar, progress: Int, fromUser: Boolean) {
                 if (fromUser) {
-                    draft = draft.copy(spacing = progress)
+                    draft = draft.withPixelWidth(progress)
                     preview.value = draft
-                    showSpacing(progress)
+                    showWidth()
                 }
             }
             override fun onStartTrackingTouch(slider: SeekBar) {}
             override fun onStopTrackingTouch(slider: SeekBar) {}
         })
-        add(controls, spacing, 0)
+        add(controls, widthLabel, 0)
+        add(controls, gapLabel, 0)
         add(controls, slider, 4)
+        if (spacingLimit < WatchOptions.MAX_SPACING) {
+            add(controls, text(context, "Update the watch for centred gaps and widths below ${100 - spacingLimit}%.", 14, MUTED), 8)
+        }
         add(controls, row(context, "Colour filter", colourNames.getValue(draft.colour)) {
             choose("Colour filter", colourNames, draft.colour) { refresh(draft.copy(colour = it)) }
         }, 8)
@@ -223,17 +284,21 @@ class DisplayEditor : DialogFragment() {
             choose("Scaling", scaleNames, draft.scaling) { refresh(draft.copy(scaling = it)) }
         }, 8)
         add(controls, row(context, "Presets", "Save, load or manage styles on this phone") {
-            DisplayPresets(context).show(draft, ::refresh)
+            DisplayPresets(context).show(draft) { preset ->
+                if (supportsWidth(preset)) {
+                    refresh(preset)
+                }
+            }
         }, 8)
         val note = when (draft.scaling) {
             "inset" -> if (touchOnly) { "Touch only expands the inset to fill the screen." } else { "Leaves room for buttons around the face." }
             "double", "triple" -> "Only 180 px faces support fixed scaling. Native apps still fill the screen."
             "nearest" -> "Sharp edges can give lines uneven widths."
-            "full" -> "Smooths the full PebbleOS frame."
+            "full" -> "Smooths the face across the full screen."
             else -> "Blends the edges of pixels to keep lines even."
         }
         add(controls, text(context, note, 14, MUTED), 10)
-        add(controls, button(context, "Restore Area · Paper · 6%", SURFACE, FOREST, LINE) {
+        add(controls, button(context, "Restore Area · Paper · ${DisplayStyle().pixelWidth}% width", SURFACE, FOREST, LINE) {
             refresh(DisplayStyle())
         }, 8)
         if (face.isNotEmpty() && profiles?.containsKey(face) == true) {

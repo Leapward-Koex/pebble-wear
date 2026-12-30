@@ -43,25 +43,35 @@ final class PixelScaler {
         final int[] firstWeight;
         final int[] secondWeight;
 
+        private static double overlap(double start, double left, double right) {
+            return Math.max(0, Math.min(start + 1, right) - Math.max(start, left));
+        }
+
         Axis(int sourceSize, int outputSize, String scaling, int spacing) {
             first = new int[outputSize];
             second = new int[outputSize];
             firstWeight = new int[outputSize];
             secondWeight = new int[outputSize];
-            double step = (double) sourceSize / outputSize;
-            double fill = 1 - spacing / 100.0;
+            double pitch = (double) outputSize / sourceSize;
+            double halfGap = pitch * spacing / 200.0;
+            // At exactly 2×, a centred gap on a panel edge would dim both samples equally.
+            // Align the artwork and its seams together on alternating panel samples.
+            double phase = spacing > 0 && outputSize == 2 * sourceSize ? 0.5 : 0;
+            boolean nearest = "nearest".equals(scaling);
+            boolean smooth = "full".equals(scaling) || "inset".equals(scaling);
             for (int position = 0; position < outputSize; position++) {
-                double start = position * step;
-                double end = (position + 1) * step;
-                double center = (position + 0.5) * step;
-                int index = (int) start;
-                double left = Math.max(0, Math.min(end, index + fill) - start) / step;
-                double right = Math.max(0, Math.min(end, index + 1 + fill) - (index + 1)) / step;
+                double start = position - phase;
+                double center = (start + 0.5) * sourceSize / outputSize;
+                int index = (int) Math.floor(start / pitch);
+                double edge = (index + 1) * pitch;
+                double left = overlap(start, edge - pitch + halfGap, edge - halfGap);
+                double right = overlap(start, edge + halfGap, edge + pitch - halfGap);
                 double coverage = left + right;
-                if ("nearest".equals(scaling)) {
+                if (nearest) {
+                    // Only quantise the colour. Rounding the gap would merge adjacent seams.
                     index = (int) center;
                     left = coverage;
-                } else if ("full".equals(scaling) || "inset".equals(scaling)) {
+                } else if (smooth) {
                     index = (int) Math.floor(center - 0.5);
                     left = coverage * (index + 1.5 - center);
                 }

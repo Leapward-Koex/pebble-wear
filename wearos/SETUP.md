@@ -17,7 +17,9 @@ Open **Pebble Wear**. On watches with a **Default Home app** picker, you can mak
 
 With virtual buttons enabled, turn the bezel or crown to scroll, press **Back** to go back, and tap the circle on the right to select. Swipe up from the bottom centre for **All apps** in either launch mode. In the guide, check **Don’t show again** and tap **OK** to hide it on future launches.
 
-**Hold the centre of the watch face for half a second** to open the Pebble menu in either control mode. Moving your finger or adding another finger cancels the hold. The watch checks the foreground app through its local guest console after launches. If it cannot identify the foreground, the shortcut remains available in the central half of the display diameter, including inside an unidentified app.
+**Briefly hold the centre of the watch face** to open the Pebble menu in either control mode. Build 31 normally recognises the hold 300 ms after you first touch the screen. It uses a shorter system delay if set and keeps extended touch-and-hold delays above 500 ms. The watch gives one system haptic when the menu shortcut fires if touch vibration is enabled. You can lift your finger without selecting an item.
+
+Dragging or adding another finger cancels the hold. The watch checks the foreground app through its local guest console after launches. If it cannot identify the foreground, the shortcut remains available in the central half of the display diameter, including inside an unidentified app.
 
 When Wear OS forwards the physical Back key, Pebble receives the press and release separately. Hold Back on the face to run the Pebble Quick Launch shortcut. This defaults to **Toggle Quiet Time** and can be reassigned. A system Back action without key timing can only produce a single tap. If your watch reserves a long press, use the two-finger shortcut in Touch only or hold the on-screen left arrow with virtual buttons enabled.
 

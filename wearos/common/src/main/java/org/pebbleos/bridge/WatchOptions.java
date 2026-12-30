@@ -31,10 +31,11 @@ public final class WatchOptions {
     public static final String SCALING = "scaling";
     public static final String COLOUR = "colour";
     public static final String SPACING = "spacing";
+    public static final String SPACING_LIMIT = "spacingLimit";
     public static final String DEFAULT_SCALING = "area";
     public static final String DEFAULT_COLOUR = "paper";
     public static final int DEFAULT_SPACING = 6;
-    public static final int MAX_SPACING = 20;
+    public static final int MAX_SPACING = 50;
     public static final String AOD_MODE = "aodMode";
     public static final String AOD_DATE = "aodDate";
     public static final String AOD_BATTERY = "aodBattery";

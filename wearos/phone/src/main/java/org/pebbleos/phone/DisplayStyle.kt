@@ -23,7 +23,13 @@ internal data class DisplayStyle(
     val colour: String = WatchOptions.DEFAULT_COLOUR,
     val spacing: Int = WatchOptions.DEFAULT_SPACING
 ) {
-    val summary get() = "${scaleNames.getValue(scaling)} · ${colourNames.getValue(colour)} · $spacing%"
+    val pixelWidth get() = 100 - spacing
+    val summary get() = "${scaleNames.getValue(scaling)} · ${colourNames.getValue(colour)} · $pixelWidth% width"
+
+    fun withPixelWidth(width: Int): DisplayStyle {
+        require(width in (100 - WatchOptions.MAX_SPACING)..100)
+        return copy(spacing = 100 - width)
+    }
 
     fun writeTo(map: DataMap) {
         map.putString(WatchOptions.SCALING, scaling)
@@ -34,6 +40,9 @@ internal data class DisplayStyle(
     fun encode() = "$scaling/$colour/$spacing"
 
     companion object {
+        fun spacingLimit(options: DataMap) = options.getInt(WatchOptions.SPACING_LIMIT, 20)
+            .takeIf { it in 20..WatchOptions.MAX_SPACING } ?: 20
+
         fun read(map: DataMap) = DisplayStyle(
             map.getString(WatchOptions.SCALING)?.takeIf(WatchOptions::validScaling) ?: WatchOptions.DEFAULT_SCALING,
             map.getString(WatchOptions.COLOUR)?.takeIf(WatchOptions::validColour) ?: WatchOptions.DEFAULT_COLOUR,

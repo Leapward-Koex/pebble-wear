@@ -2,11 +2,12 @@ package org.pebbleos.wear;
 
 import java.util.Arrays;
 import org.pebbleos.bridge.WatchOptions;
+import static org.pebbleos.wear.DisplayGeometry.GUEST;
+import static org.pebbleos.wear.DisplayGeometry.LEGACY;
 
 /** A local 180 px face, with the same fixed-point expansion as a legacy app in PebbleOS. */
 public final class DisplaySample {
-    private static final int SIDE = 180;
-    private static final int GUEST = 260;
+    private static final int SIDE = LEGACY;
     private static final int[] FACE = landscape();
     private static final int[] EXPANDED = expand();
     private static final int DARK = 0xff000055;
@@ -14,29 +15,32 @@ public final class DisplaySample {
 
     private DisplaySample() {}
 
+    public static double pixelPitch(int panel, String scaling, int spacing, boolean touchOnly) {
+        boolean pinned = "inset".equals(scaling) && !touchOnly;
+        boolean smooth = DisplayGeometry.smooth(scaling, pinned);
+        int source = DisplayGeometry.sourceSize(true, smooth, spacing);
+        return (double) DisplayGeometry.diameter(panel, scaling, true, pinned) / source;
+    }
+
     public static int[] render(int panel, String scaling, String colour, int spacing, boolean touchOnly) {
         if (panel < GUEST || panel > 800 || !WatchOptions.validScaling(scaling)
                 || !WatchOptions.validColour(colour) || !WatchOptions.validSpacing(spacing)) {
             throw new IllegalArgumentException("Invalid sample settings");
         }
-        boolean smooth = "full".equals(scaling) || "inset".equals(scaling);
-        int diameter = switch (scaling) {
-            case "double" -> SIDE * 2;
-            case "triple" -> SIDE * 3;
-            case "inset" -> touchOnly ? panel : Math.round(panel * .82f);
-            default -> panel;
-        };
-        int source = smooth ? GUEST : SIDE;
+        boolean pinned = "inset".equals(scaling) && !touchOnly;
+        boolean smooth = DisplayGeometry.smooth(scaling, pinned);
+        int diameter = DisplayGeometry.diameter(panel, scaling, true, pinned);
+        int source = DisplayGeometry.sourceSize(true, smooth, spacing);
         int output = Math.max(source, diameter);
         PixelScaler scaler = new PixelScaler(source, output, scaling, spacing);
         int[] palette = "raw".equals(colour) ? null : PebblePalette.create(colour);
-        int[] image = scaler.render(smooth ? EXPANDED : FACE, null, palette);
+        int[] image = scaler.render(source == GUEST ? EXPANDED : FACE, null, palette);
         if (diameter == panel) {
             return image;
         }
         int[] screen = new int[panel * panel];
         Arrays.fill(screen, 0xff000000);
-        int start = (panel - diameter) / 2;
+        int start = DisplayGeometry.origin(panel, diameter);
         for (int row = Math.max(0, start); row < Math.min(panel, start + diameter); row++) {
             int offset = (row - start) * output / diameter * output;
             for (int column = Math.max(0, start); column < Math.min(panel, start + diameter); column++) {

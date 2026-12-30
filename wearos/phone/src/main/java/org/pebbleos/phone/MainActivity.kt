@@ -1038,7 +1038,7 @@ class MainActivity : FragmentActivity() {
                 }
             }, 8)
             if (touchOnly) {
-                copy("Hold the centre of the watch face to open the Pebble menu. Turn Touch only off for older apps that need buttons.")
+                copy("Briefly hold the centre of the face to open the Pebble menu. You’ll feel a tick if touch vibration is enabled. Turn Touch only off for older apps that need buttons.")
                 if (options.containsKey(WatchOptions.GESTURE_UP)) {
                     gesturePicker(options, "Two-finger swipe up", WatchOptions.GESTURE_UP, WatchOptions.DEFAULT_GESTURE_UP)
                     gesturePicker(options, "Two-finger swipe down", WatchOptions.GESTURE_DOWN, WatchOptions.DEFAULT_GESTURE_DOWN)
@@ -1177,7 +1177,7 @@ class MainActivity : FragmentActivity() {
         section("Display appearance")
         if (!options.containsKey(WatchOptions.SCALING) || !options.containsKey(WatchOptions.COLOUR) ||
             !options.containsKey(WatchOptions.SPACING)) {
-            copy("Update Pebble Full on your watch to adjust scaling, colour and pixel spacing.")
+            copy("Update Pebble Full on your watch to adjust scaling, colour and pixel width.")
             return
         }
         row("Preview & presets", "Default · " + DisplayStyle.read(options).summary) {
@@ -1198,7 +1198,12 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun saveAppearance(face: String, style: DisplayStyle?) {
-        if (watchOptions?.containsKey(WatchOptions.PROFILES) == false && face.isEmpty() && style != null) {
+        val latest = watchOptions
+        if (style != null && latest != null && style.spacing > DisplayStyle.spacingLimit(latest)) {
+            report("The watch does not support this pixel width. Update the watch and try again.")
+            return
+        }
+        if (latest?.containsKey(WatchOptions.PROFILES) == false && face.isEmpty() && style != null) {
             editSetting(WatchOptions.SCALING) { putString(WatchOptions.SCALING, style.scaling) }
             editSetting(WatchOptions.COLOUR) { putString(WatchOptions.COLOUR, style.colour) }
             editSetting(WatchOptions.SPACING) { putInt(WatchOptions.SPACING, style.spacing) }
@@ -1392,7 +1397,7 @@ class MainActivity : FragmentActivity() {
     private fun about() {
         row("Version", BuildConfig.VERSION_NAME)
         row("Project", "Unofficial fullscreen build of Pebble Wear by sidevesh. Source project: github.com/sidevesh/pebble-wear")
-        row("Using your watchface", "Hold the centre of the face for the Pebble menu. Hold Back for your Pebble shortcut. Tap the bottom to toggle controls and swipe up from there for Wear OS apps. With Touch only, swipe up with two fingers instead.")
+        row("Using your watchface", "Briefly hold the centre of the face for the Pebble menu. Hold Back for your Pebble shortcut. Tap the bottom to toggle controls and swipe up from there for Wear OS apps. With Touch only, swipe up with two fingers instead.")
         row("App compatibility", "Choose apps that support your Pebble watch model. Apps with settings or a phone component need the official Pebble app.")
     }
     private fun toggleBridge(value: Boolean): Boolean {

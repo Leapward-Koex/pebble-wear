@@ -7,11 +7,11 @@ import android.graphics.RectF;
 import android.os.Build;
 import android.util.Log;
 import org.pebbleos.bridge.WatchOptions;
+import static org.pebbleos.wear.DisplayGeometry.GUEST;
+import static org.pebbleos.wear.DisplayGeometry.LEGACY;
 
 /** Interactive rendering only. Ambient mode retains the unmodified guest bitmap. */
 final class DisplayRenderer {
-    private static final int GUEST = 260;
-    private static final int LEGACY = 180;
     private String scaling = WatchOptions.DEFAULT_SCALING;
     private String colour = WatchOptions.DEFAULT_COLOUR;
     private int spacing = WatchOptions.DEFAULT_SPACING;
@@ -54,26 +54,22 @@ final class DisplayRenderer {
     void draw(Canvas canvas, Paint paint, Bitmap frame, long version, boolean legacy, int width, int height,
               boolean pinned, RectF display) {
         int panel = Math.min(width, height);
-        float diameter = pinned ? panel * .82f : panel;
-        boolean smooth = pinned || inset() || "full".equals(scaling);
+        int diameter = DisplayGeometry.diameter(panel, scaling, legacy, pinned);
+        int left = DisplayGeometry.origin(width, diameter);
+        int top = DisplayGeometry.origin(height, diameter);
+        display.set(left, top, left + diameter, top + diameter);
+        boolean smooth = DisplayGeometry.smooth(scaling, pinned);
         boolean passthrough = smooth && spacing == 0 && "raw".equals(colour);
-        boolean direct = !smooth && legacy;
-        if (direct && "double".equals(scaling)) {
-            diameter = LEGACY * 2;
-        } else if (direct && "triple".equals(scaling)) {
-            diameter = LEGACY * 3;
-        }
-        display.set((width - diameter) / 2, (height - diameter) / 2,
-                (width + diameter) / 2, (height + diameter) / 2);
         Bitmap rendered = frame;
         if (!passthrough) {
-            int side = direct ? LEGACY : GUEST;
-            int size = Math.max(side, Math.round(diameter));
+            int side = DisplayGeometry.sourceSize(legacy, smooth, spacing);
+            boolean direct = side == LEGACY;
+            int size = Math.max(side, diameter);
             if (palette == null && !"raw".equals(colour)) {
                 palette = PebblePalette.create(colour);
             }
             String mode = smooth ? "full" : scaling;
-            if (Build.VERSION.SDK_INT >= 33 && !shaderFailed && diameter >= GUEST
+            if (Build.VERSION.SDK_INT >= 33 && !shaderFailed && diameter >= side
                     && canvas.isHardwareAccelerated()) {
                 try {
                     if (shader == null) {
@@ -104,7 +100,7 @@ final class DisplayRenderer {
             }
             rendered = surface.bitmap;
         }
-        paint.setFilterBitmap(passthrough || diameter < GUEST);
+        paint.setFilterBitmap(passthrough || diameter < rendered.getWidth());
         canvas.drawBitmap(rendered, null, display, paint);
     }
 
