@@ -50,22 +50,24 @@ public final class InteractionTest {
         var frames = new DisplayFrames();
         var pixels = ByteBuffer.allocateDirect(260 * 260 * 4).order(ByteOrder.nativeOrder());
         pixels.putInt(0, 0xff111111);
-        frames.publish(pixels, 1);
+        frames.publish(pixels, 1, true);
         var first = frames.present();
         assertEquals(1, first.version);
+        assertTrue(first.legacy);
         assertEquals(0xff111111, first.image.getPixel(0, 0));
         pixels.putInt(0, 0xff222222);
-        frames.publish(pixels, 2);
+        frames.publish(pixels, 2, false);
         assertEquals(0xff222222, frames.latestImage().getPixel(0, 0));
         pixels.putInt(0, 0xff333333);
-        frames.publish(pixels, 3);
+        frames.publish(pixels, 3, false);
         assertEquals(0xff111111, first.image.getPixel(0, 0));
         var last = frames.present();
         assertNotSame(first.image, last.image);
         assertEquals(3, last.version);
+        assertFalse(last.legacy);
         assertEquals(0xff333333, last.image.getPixel(0, 0));
         assertSame(last, frames.present());
-        frames.publish(pixels, 4);
+        frames.publish(pixels, 4, false);
         assertSame(first, frames.present());
     }
 }

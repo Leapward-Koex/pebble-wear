@@ -1,0 +1,156 @@
+package org.pebbleos.phone
+
+import android.app.Application
+import android.os.SystemClock
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.google.android.gms.wearable.DataMap
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import org.pebbleos.bridge.WatchOptions
+
+internal data class SettingsState(
+    val options: DataMap? = null,
+    val saving: Boolean = false,
+    val refreshing: Boolean = false,
+    val failed: Boolean = false,
+    val unsent: Boolean = false
+)
+
+private class SettingChange(val command: String, val values: DataMap) {
+    private val face = values.getString(WatchOptions.ACTIVE_FACE).orEmpty()
+    val key = if (command == WatchOptions.APPEARANCE) { "style/$face" } else { command }
+
+    fun preview(options: DataMap) {
+        if (command != WatchOptions.APPEARANCE) {
+            options.putAll(values)
+            return
+        }
+        val settings = values.getDataMap(WatchOptions.APPEARANCE)
+        if (face.isEmpty()) {
+            if (settings != null) {
+                options.putAll(settings)
+            }
+            return
+        }
+        val profiles = DataMap()
+        options.getDataMap(WatchOptions.PROFILES)?.let { profiles.putAll(it) }
+        if (settings == null) {
+            profiles.remove(face)
+        } else {
+            profiles.putDataMap(face, settings)
+        }
+        options.putDataMap(WatchOptions.PROFILES, profiles)
+    }
+}
+
+internal class WatchSettingsModel(private val application: Application) : AndroidViewModel(application) {
+    private val current = MutableStateFlow(SettingsState())
+    val state = current.asStateFlow()
+    private val pending = SettingsQueue<SettingChange>()
+    private var selected: String? = null
+    private var confirmed: DataMap? = null
+    private var operation: Job? = null
+    private var lastReply = -1L
+
+    fun select(node: String?) {
+        if (selected != node) {
+            operation?.cancel()
+            operation = null
+            pending.clear()
+            selected = node
+            confirmed = null
+            lastReply = -1L
+            current.value = SettingsState()
+        }
+    }
+
+    fun cache(node: String, result: DataMap, requestStarted: Long) {
+        if (node == selected && operation?.isActive != true && pending.isEmpty && requestStarted > lastReply) {
+            confirmed = result
+            lastReply = requestStarted
+            current.value = SettingsState(result)
+        }
+    }
+
+    fun refresh() {
+        if (operation?.isActive != true && pending.isEmpty) {
+            sync()
+        }
+    }
+
+    fun edit(command: String, values: DataMap) {
+        val change = SettingChange(command, values)
+        pending.submit(change.key, change)
+        if (operation?.isActive == true || current.value.failed && current.value.unsent) {
+            publish(failed = current.value.failed)
+        } else {
+            sync()
+        }
+    }
+
+    fun retry() {
+        if (current.value.failed) {
+            sync()
+        }
+    }
+
+    fun discard() {
+        if (current.value.failed) {
+            pending.clear()
+            refresh()
+        }
+    }
+
+    private fun publish(failed: Boolean = false, refreshing: Boolean = false) {
+        val preview = if (pending.isEmpty) {
+            confirmed
+        } else {
+            DataMap().apply {
+                confirmed?.let { putAll(it) }
+                pending.changes.forEach { it.preview(this) }
+            }
+        }
+        current.value = SettingsState(preview, !pending.isEmpty && !failed, refreshing, failed, !pending.isEmpty)
+    }
+
+    private fun sync() {
+        val node = selected ?: return
+        operation = viewModelScope.launch {
+            do {
+                val change = pending.start()
+                publish(refreshing = change == null)
+                val response = try {
+                    withTimeout(15_000) {
+                        application.watchRequest(node, change?.command ?: "read") {
+                            if (change != null) {
+                                putAll(change.values)
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+                currentCoroutineContext().ensureActive()
+                if (node != selected) {
+                    return@launch
+                }
+                lastReply = SystemClock.elapsedRealtime()
+                if (change != null) {
+                    pending.finish(response != null)
+                }
+                if (response == null) {
+                    publish(failed = true)
+                    return@launch
+                }
+                confirmed = response
+            } while (!pending.isEmpty)
+            publish()
+        }
+    }
+}

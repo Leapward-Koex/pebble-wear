@@ -9,6 +9,16 @@ public final class WatchOptions {
     public static final String WATCH_VERSION_NAME = "watchVersionName";
     public static final String STAGED_VERSION_CODE = "stagedVersionCode";
     public static final String REVIEW_UPDATE = "reviewUpdate";
+    public static final String RUNTIME_STATE = "runtimeState";
+    public static final String GESTURE_UP = "gestureUp";
+    public static final String GESTURE_DOWN = "gestureDown";
+    public static final String DEFAULT_GESTURE_UP = "apps";
+    public static final String DEFAULT_GESTURE_DOWN = "holdBack";
+    public static final String APPEARANCE = "appearance";
+    public static final String ACTIVE_FACE = "activeFace";
+    public static final String PROFILES = "profiles";
+    public static final String PANEL_SIZE = "panelSize";
+    public static final int MAX_PROFILES = 64;
     public static final String TOUCH_ONLY = "touchOnly";
     public static final boolean DEFAULT_TOUCH_ONLY = false;
     public static final String DISPLAY = "renderMode";
@@ -32,6 +42,12 @@ public final class WatchOptions {
     public static final String CONNECTION = "phone";
     public static final String REVIEW_PERMISSIONS = "reviewPermissions";
     public static final String DEFAULT_DISPLAY = "smooth";
+
+    public static boolean validGesture(String value) {
+        return "apps".equals(value) || "holdBack".equals(value) || "holdUp".equals(value)
+                || "holdSelect".equals(value) || "holdDown".equals(value) || "menu".equals(value)
+                || "none".equals(value);
+    }
 
     public static boolean validDisplay(String value) {
         return "saver".equals(value) || "balanced".equals(value) || "smooth".equals(value);

@@ -9,6 +9,8 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.*
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.doOnLayout
 import androidx.fragment.app.FragmentActivity
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
@@ -34,9 +36,16 @@ class MainActivity : FragmentActivity() {
     private var page = "Overview"
     private var findingWatch = false
     private var updatingWatch = false
-    private var watchOptions: DataMap? = null
+    private val settingsModel by lazy { ViewModelProvider(this)[WatchSettingsModel::class.java] }
+    private val watchOptions get() = settingsModel.state.value.options
+    private var settingsNotice: TextView? = null
     private val watchUpdater by lazy { ViewModelProvider(this)[WatchUpdater::class.java] }
     private var updateObserver: Job? = null
+    private var updateBanner: TextView? = null
+    private var dashboardTitle: TextView? = null
+    private var dashboardDetail: TextView? = null
+    private var renderedPage = ""
+    private var scrollPosition = 0
     private val diagnostics by lazy { ViewModelProvider(this)[BatteryDiagnostics::class.java] }
     private var diagnosticObserver: Job? = null
     private var countdown: TextView? = null
@@ -71,6 +80,13 @@ class MainActivity : FragmentActivity() {
             granted.isEmpty() -> report("Health access is off. You can grant it whenever you’re ready.")
             HealthSync.selectedSource(this) != null -> sync()
             else -> chooseSource(automatic = true)
+        }
+    }
+    private val saveWatchApk = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+    ) { destination ->
+        if (destination != null) {
+            watchUpdater.saveWatchApk(destination)
         }
     }
     private val bridgeChanges = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -132,8 +148,8 @@ class MainActivity : FragmentActivity() {
         foreground = true
         prefs.registerOnSharedPreferenceChangeListener(bridgeChanges)
         RelayService.restoreIfEnabled(this)
+        observeUpdate()
         when (page) {
-            "Update" -> observeUpdate()
             "Diagnostics" -> observeDiagnostics()
             "Setup" -> observePairing()
             "Computer" -> {
@@ -158,6 +174,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("page", page)
+        outState.putInt("scrollPosition", scrollPosition)
         outState.putString("directNode", directRegistrationNode)
         if (!findingWatch && !updatingWatch) {
             outState.putString("message", message)
@@ -166,12 +183,16 @@ class MainActivity : FragmentActivity() {
     }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        settingsModel.select(prefs.getString("watch", null))
+        DisplayEditor.listen(this, ::saveAppearance)
         page = (state?.getString("page") ?: intent.getStringExtra("page"))
             ?.takeUnless { it == "Apps" } ?: "Overview"
         if (page == "Shizuku") {
             page = "Setup"
         }
         directRegistrationNode = state?.getString("directNode")
+        renderedPage = page
+        scrollPosition = state?.getInt("scrollPosition") ?: 0
         message = state?.getString("message") ?: message
         root = Ui.column(this).apply { setBackgroundColor(getColor(PAPER)) }
         setContentView(root)
@@ -187,10 +208,32 @@ class MainActivity : FragmentActivity() {
                 }
             }
         })
-        if (page == "Watch") updateWatch()
+        lifecycleScope.launch {
+            var previous = settingsModel.state.value.options
+            settingsModel.state.collect { settings ->
+                if (page == "Watch") {
+                    if (previous != settings.options) {
+                        render()
+                    } else {
+                        showSettingsNotice(settings)
+                    }
+                }
+                previous = settings.options
+            }
+        }
+        if (page == "Watch") {
+            settingsModel.refresh()
+        }
     }
     private fun render() {
+        if (renderedPage != page) {
+            renderedPage = page
+            scrollPosition = 0
+        }
         root.removeAllViews()
+        updateBanner = null
+        dashboardTitle = null
+        dashboardDetail = null
         status = null
         connection = null
         progressLabel = null
@@ -203,10 +246,36 @@ class MainActivity : FragmentActivity() {
             else -> null
         }
         root.addView(topBar(back))
+        if (page != "Update" && page != "Overview" && prefs.contains("watch")) {
+            updateBanner = title(this, "", 15, FOREST).apply {
+                gravity = Gravity.CENTER
+                minimumHeight = dp(context, 48)
+                background = tap(context, MINT, 0, 0)
+                setOnClickListener { navigate("Update") }
+            }
+            root.addView(updateBanner, LinearLayout.LayoutParams(-1, -2))
+            showTransferBanner(watchUpdater.state.value)
+        }
+        settingsNotice = null
+        if (page == "Watch" && prefs.contains("watch")) {
+            settingsNotice = text(this, "", 14, FOREST).apply {
+                gravity = Gravity.CENTER
+                minimumHeight = dp(context, 48)
+                setPadding(dp(context, 12), 0, dp(context, 12), 0)
+                background = tap(context, MINT, 0, 0)
+            }
+            root.addView(settingsNotice, LinearLayout.LayoutParams(-1, -2))
+            showSettingsNotice(settingsModel.state.value)
+        }
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
             isVerticalScrollBarEnabled = false
+            doOnLayout {
+                scrollTo(0, scrollPosition)
+                scrollPosition = scrollY
+                setOnScrollChangeListener { _, _, vertical, _, _ -> scrollPosition = vertical }
+            }
         }
         body = Ui.column(this).apply { setPadding(dp(context, 20), dp(context, 12), dp(context, 20), dp(context, 24)) }
         scroll.addView(body)
@@ -290,10 +359,6 @@ class MainActivity : FragmentActivity() {
             stopObservingDiagnostics()
             diagnostics.cancel()
         }
-        if (page == "Update" && next != page) {
-            stopObservingUpdate()
-            watchUpdater.cancel()
-        }
         if (page == "Setup" && next != page) {
             stopObservingPairing()
             pairing.reset()
@@ -307,13 +372,13 @@ class MainActivity : FragmentActivity() {
         if (next == "Setup" && foreground) {
             observePairing()
         }
-        if (next == "Watch") watchOptions = null
-        if (next == "Update" && prefs.contains("watch")) {
+        if ((next == "Update" || next == "Overview") && foreground) {
             observeUpdate()
-            return
         }
         render()
-        if (next == "Watch") updateWatch()
+        if (next == "Watch") {
+            settingsModel.refresh()
+        }
     }
     private fun isLinked() = prefs.getBoolean("relay", false) && RelayService.isLinked()
     private fun connectionStatus() = if (prefs.getBoolean("relay", false))
@@ -325,8 +390,8 @@ class MainActivity : FragmentActivity() {
         val watchName = prefs.getString("watchName", null).orEmpty()
         val hero = panel(this, HERO, 28, 19)
         val summary = when {
-            linked -> "Connected"
-            hasWatch && prefs.getBoolean("pebbleConfirmed", false) -> "Disconnected"
+            linked -> "Pebble app connected"
+            hasWatch && prefs.getBoolean("pebbleConfirmed", false) -> "Pebble app disconnected"
             hasWatch && prefs.getBoolean("pebbleAdded", false) -> "Waiting for Pebble"
             else -> "Phone setup"
         }
@@ -351,6 +416,25 @@ class MainActivity : FragmentActivity() {
         hero.addView(button(this, label, LIME, ON_LIME, 0) { if (linked) openPebble() else navigate("Setup") })
         add(body, hero, 12)
 
+        if (hasWatch) {
+            val card = panel(this, SURFACE, 19, 16).apply {
+                background = tap(context, SURFACE, 19, LINE)
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isFocusable = true
+                setOnClickListener { navigate("Update") }
+            }
+            val labels = Ui.column(this)
+            dashboardTitle = title(this, "", 16, INK)
+            dashboardDetail = text(this, "", 14, MUTED)
+            add(labels, dashboardTitle, 3)
+            add(labels, dashboardDetail, 0)
+            card.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+            card.addView(icon(this, R.drawable.arrow_next, FOREST),
+                LinearLayout.LayoutParams(dp(this, 18), dp(this, 18)).apply { marginStart = dp(this@MainActivity, 8) })
+            add(body, card, 8)
+            showDashboard(watchUpdater.state.value)
+        }
         row("Health history", "Bring in activity and sleep from Health Connect.") { navigate("Health") }
         if (!linked) {
             row("Use without a phone", "Open Pebble Full on your watch to use PebbleOS on its own.")
@@ -699,27 +783,14 @@ class MainActivity : FragmentActivity() {
                 action("Watch update", true) { navigate("Update") }
             }
         }
-        val result = state.report
-        if (result == null) {
+        val history = state.history.primary?.let { DiagnosticHistoryView(body, state.history, diagnostics) }
+        if (history == null) {
             val intro = panel(this, MINT, 23, 18)
             add(intro, title(this, watchName, 19, INK), 8)
             add(intro, text(this, "Open $appName on the watch. First measure the watchface without touching it. Then repeat while scrolling through menus.", 16, INK), 0)
             add(body, intro, 14)
         } else {
-            val hero = panel(this, HERO, 26, 19)
-            add(hero, title(this, "QEMU CPU · one core", 15, LIME), 6)
-            add(hero, title(this, result.cpu, 34, HERO_INK), 6)
-            add(hero, text(this, result.interval, 15, HERO_DETAIL), 0)
-            add(body, hero, 12)
-            if (result.note.isNotEmpty()) {
-                copy(result.note)
-            }
-            action("Copy report", true) {
-                val clipboard = getSystemService(android.content.ClipboardManager::class.java)
-                clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
-                    "Pebble battery diagnostics", result.asText(BuildConfig.VERSION_CODE)))
-                Toast.makeText(this, "Report copied", Toast.LENGTH_SHORT).show()
-            }
+            history.summary()
         }
         val durations = BatteryDiagnostics.durations
         row("Test duration", "${state.seconds} seconds") {
@@ -729,37 +800,59 @@ class MainActivity : FragmentActivity() {
                     diagnostics.duration(durations[which])
                 }.show()
         }
-        action(if (result == null) { "Start test" } else { "Run another test" },
-            result == null && !state.updateRequired) {
+        action(if (history == null) { "Start test" } else { "Run another test" },
+            history == null && !state.updateRequired) {
             message = ""
+            scrollPosition = 0
             diagnostics.start()
         }
-        if (result == null) {
+        if (history == null) {
             copy("This measures CPU work and emulator activity. Battery percentage changes too slowly to estimate runtime from a short test.")
             return
         }
-        result.sections.forEach { (heading, entries) ->
-            section(heading)
-            val details = panel(this, SURFACE, 20, 16)
-            entries.forEachIndexed { index, (label, value) ->
-                add(details, text(this, label, 14, MUTED), 2)
-                add(details, title(this, value, 17, INK), if (index == entries.lastIndex) { 0 } else { 14 })
-            }
-            add(body, details, 8)
-        }
+        history.details()
         copy("QEMU measures Android CPU time. PebbleOS measures time running or waiting inside the emulator. Repeated or skipped refreshes can produce fewer visible frames.")
     }
 
+    private fun showDashboard(state: WatchUpdateState) {
+        dashboardTitle?.text = state.summary
+        dashboardDetail?.text = when {
+            state.checking && state.installed == null -> "Reading the watch build and emulator status."
+            state.options == null -> "Check the Wear OS connection and installed version."
+            state.runtime.isNotBlank() -> "Wear OS connected · Emulator ${state.runtime.lowercase()}"
+            else -> "Wear OS connected · Emulator status unavailable"
+        }
+    }
+
+    private fun showTransferBanner(state: WatchUpdateState) {
+        updateBanner?.apply {
+            text = state.transferStatus
+            visibility = if (text.isEmpty()) { View.GONE } else { View.VISIBLE }
+        }
+    }
+
     private fun observeUpdate() {
-        val node = prefs.getString("watch", null) ?: return
+        val node = prefs.getString("watch", null)
+        if (node == null && page != "Update") {
+            return
+        }
         updateObserver?.cancel()
-        watchUpdater.open(node)
+        watchUpdater.open(node, showStatus = page == "Update" || page == "Overview")
         updateObserver = lifecycleScope.launch {
+            var cached: DataMap? = null
             watchUpdater.state.collect { state ->
-                if (state.progress != null && progressLabel != null) {
-                    showUpdateProgress(state.progress)
-                } else {
-                    render()
+                if (node != prefs.getString("watch", null)) {
+                    return@collect
+                }
+                if (node != null && state.options != null && state.options !== cached) {
+                    cached = state.options
+                    cacheWatchOptions(node, state.options, state.requestedAt)
+                }
+                when {
+                    page == "Overview" -> showDashboard(state)
+                    page != "Update" -> showTransferBanner(state)
+                    state.progress != null && progressLabel != null -> showUpdateProgress(state.progress)
+                    else -> render()
                 }
             }
         }
@@ -782,13 +875,36 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun watchApkExport(state: WatchUpdateState) {
+        if (!state.bundled) {
+            return
+        }
+        section("Manual installation")
+        copy("For the first install, save watch build ${state.bundledVersion} to your phone and send it with a Wear OS sideloading app. Future updates can be sent here.")
+        if (state.saving) {
+            busy("Saving watch APK…")
+            return
+        }
+        action("Save included watch APK") {
+            try {
+                saveWatchApk.launch("Pebble-Watch-${state.bundledVersion}.apk")
+            } catch (_: android.content.ActivityNotFoundException) {
+                report("No file picker available. Enable the Files app and try again.")
+            }
+        }
+        if (state.saveNotice.isNotEmpty()) {
+            copy(state.saveNotice)
+        }
+    }
+
     private fun watchUpdate() {
+        val state = watchUpdater.state.value
         if (!prefs.contains("watch")) {
             copy("Select a watch to check for updates. The Pebble phone connection can stay off.")
             action("Find my watch", true, ::chooseWatch)
+            watchApkExport(state)
             return
         }
-        val state = watchUpdater.state.value
         val watchName = prefs.getString("watchName", null).orEmpty().ifBlank { "Your watch" }
         val installed = state.installed
         val version = when {
@@ -814,12 +930,13 @@ class MainActivity : FragmentActivity() {
                 add(body, progressLabel, 6)
                 add(body, progressBar, 12)
                 showUpdateProgress(state.progress)
-                copy("Keep both devices nearby and stay on this page. If interrupted, tap Update watch to resume.")
+                copy("Keep both devices nearby. You can use other pages in the app while this transfers. If interrupted, tap Update watch to resume.")
                 action("Cancel transfer", false, watchUpdater::cancel)
                 return
             }
             state.checking -> {
                 copy("Checking your watch…")
+                watchApkExport(state)
                 return
             }
             installed == null -> copy("The watch needs to be connected to this phone through Wear OS.")
@@ -839,6 +956,7 @@ class MainActivity : FragmentActivity() {
             else -> copy("This phone app doesn’t include a watch update. Install a version that includes the watch APK.")
         }
         action("Refresh") { watchUpdater.refresh() }
+        watchApkExport(state)
     }
 
     private fun watchSettings() {
@@ -849,25 +967,26 @@ class MainActivity : FragmentActivity() {
             return
         }
         if (options == null) {
-            action("Refresh watch settings", true) { updateWatch() }
+            copy("Your watch settings will appear here once connected.")
             return
         }
         section("Input")
         if (options.containsKey(WatchOptions.TOUCH_ONLY)) {
             val touchOnly = options.getBoolean(WatchOptions.TOUCH_ONLY, WatchOptions.DEFAULT_TOUCH_ONLY)
             add(body, toggle(this, "Touch only", "Send taps and swipes across the whole face to Pebble. Disable virtual buttons and rotary scrolling.", touchOnly) {
-                val confirmation = if (touchOnly) {
-                    "Watch buttons and scrolling restored."
-                } else {
-                    "Touch only enabled."
-                }
-                updateWatch(WatchOptions.TOUCH_ONLY, confirmation) {
+                editSetting(WatchOptions.TOUCH_ONLY) {
                     putBoolean(WatchOptions.TOUCH_ONLY, !touchOnly)
                 }
             }, 8)
             if (touchOnly) {
-                copy("Hold the centre of the watch face to open the Pebble menu. Hold Back for your Pebble shortcut (Quiet Time by default). Swipe up with two fingers for Wear OS apps.")
-                copy("Turn this off for older Pebble apps that need buttons.")
+                copy("Hold the centre of the watch face to open the Pebble menu. Turn Touch only off for older apps that need buttons.")
+                if (options.containsKey(WatchOptions.GESTURE_UP)) {
+                    gesturePicker(options, "Two-finger swipe up", WatchOptions.GESTURE_UP, WatchOptions.DEFAULT_GESTURE_UP)
+                    gesturePicker(options, "Two-finger swipe down", WatchOptions.GESTURE_DOWN, WatchOptions.DEFAULT_GESTURE_DOWN)
+                    copy("Pebble shortcuts work on a recognised watch face. Hold Back uses your Pebble Quick Launch setting, usually Quiet Time. Choose Wear OS apps for access to the launcher and quick controls from any screen.")
+                } else {
+                    copy("Swipe up with two fingers for Wear OS apps. Update your watch to customise both swipes.")
+                }
             }
         } else {
             copy("Update Pebble Full on the watch to enable Touch only.")
@@ -881,14 +1000,14 @@ class MainActivity : FragmentActivity() {
             AlertDialog.Builder(this).setTitle("Display smoothness")
                 .setSingleChoiceItems(labels, index) { dialog, checked ->
                     dialog.dismiss()
-                    updateWatch(WatchOptions.DISPLAY, "Display setting saved.") {
+                    editSetting(WatchOptions.DISPLAY) {
                         putString(WatchOptions.DISPLAY, modes[checked])
                     }
                 }.setNegativeButton("Cancel", null).show()
         }
         val keepRunning = options.getBoolean(WatchOptions.KEEP_RUNNING)
         add(body, toggle(this, "Keep apps running with screen off", if (keepRunning) "Timers stay active and use more battery." else "Pebble returns to its watch face and sleeps when idle.", keepRunning) {
-            updateWatch(WatchOptions.KEEP_RUNNING, if (keepRunning) "Pebble can now sleep." else "This takes effect when you next open Pebble on the watch.") {
+            editSetting(WatchOptions.KEEP_RUNNING) {
                 putBoolean(WatchOptions.KEEP_RUNNING, !keepRunning)
             }
         }, 8)
@@ -902,6 +1021,22 @@ class MainActivity : FragmentActivity() {
         row("Watch permissions", "Review sensor, notification, and alarm access on the watch.", ::reviewWatchPermissions)
     }
 
+    private fun gesturePicker(options: DataMap, label: String, key: String, default: String) {
+        val actions = listOf("apps", "holdBack", "holdUp", "holdSelect", "holdDown", "menu", "none")
+        val labels = arrayOf("Wear OS apps", "Hold Back · Quiet Time by default", "Hold Up", "Hold Select",
+            "Hold Down", "Open Pebble menu", "Off")
+        val selected = actions.indexOf(options.getString(key)).takeIf { it >= 0 } ?: actions.indexOf(default)
+        row(label, labels[selected]) {
+            AlertDialog.Builder(this).setTitle(label)
+                .setSingleChoiceItems(labels, selected) { dialog, index ->
+                    dialog.dismiss()
+                    if (selected != index) {
+                        editSetting(key) { putString(key, actions[index]) }
+                    }
+                }.setNegativeButton("Cancel", null).show()
+        }
+    }
+
     private fun appearanceSettings(options: DataMap) {
         section("Display appearance")
         if (!options.containsKey(WatchOptions.SCALING) || !options.containsKey(WatchOptions.COLOUR) ||
@@ -909,82 +1044,36 @@ class MainActivity : FragmentActivity() {
             copy("Update Pebble Full on your watch to adjust scaling, colour and pixel spacing.")
             return
         }
-        fun choice(label: String, key: String, defaultValue: String, vararg choices: Pair<String, String>) {
-            val current = options.getString(key, defaultValue)
-            val selected = choices.indexOfFirst { it.first == current }.takeIf { it >= 0 }
-                ?: choices.indexOfFirst { it.first == defaultValue }
-            row(label, choices[selected].second) {
-                AlertDialog.Builder(this).setTitle(label)
-                    .setSingleChoiceItems(choices.map { it.second }.toTypedArray(), selected) { dialog, checked ->
-                        dialog.dismiss()
-                        if (checked != selected) {
-                            updateWatch(key, "Display setting saved.") { putString(key, choices[checked].first) }
-                        }
-                    }.setNegativeButton("Cancel", null).show()
-            }
+        row("Preview & presets", "Default · " + DisplayStyle.read(options).summary) {
+            DisplayEditor.show(this, options)
         }
-        choice("Scaling", WatchOptions.SCALING, WatchOptions.DEFAULT_SCALING,
-            "area" to "Direct · Area (default)",
-            "nearest" to "Direct · Nearest",
-            "full" to "Fullscreen · Smooth",
-            "inset" to "Original · 82% with controls",
-            "double" to "2× centred · Black border",
-            "triple" to "3× cropped · Edges cut off"
-        )
-        copy("Area smooths pixel edges. Nearest keeps them sharp but can make lines uneven. Only legacy 180 px faces support 2× and 3×.")
-        choice("Colour filter", WatchOptions.COLOUR, WatchOptions.DEFAULT_COLOUR,
-            "raw" to "Raw · Original colours",
-            "sunlight" to "Sunlight · Softer primaries",
-            "paper" to "Paper · Warm whites (default)",
-            "mono" to "Mono · Four dithered greys"
-        )
-        val spacing = options.getInt(WatchOptions.SPACING, WatchOptions.DEFAULT_SPACING)
-            .takeIf { WatchOptions.validSpacing(it) } ?: WatchOptions.DEFAULT_SPACING
-        row("Pixel spacing", spacingLabel(spacing)) { choosePixelSpacing(spacing) }
+        val profiles = options.getDataMap(WatchOptions.PROFILES)
+        if (profiles != null) {
+            val name = options.getString(WatchOptions.ACTIVE_FACE).orEmpty()
+            val detail = when {
+                name.isBlank() -> "Open a face on the watch, then tap Refresh above."
+                profiles.containsKey(name) -> "Last seen · $name uses a custom profile."
+                else -> "Last seen · $name uses the default style."
+            }
+            copy("$detail Choose Apply to in the editor to set a style for one face.")
+        } else {
+            copy("Update your watch to create a different profile for each watch face.")
+        }
     }
 
-    private fun spacingLabel(spacing: Int) = when (spacing) {
-        0 -> "Off (0%)"
-        WatchOptions.DEFAULT_SPACING -> "$spacing% (default)"
-        else -> "$spacing%"
-    }
-
-    private fun choosePixelSpacing(current: Int) {
-        val content = Ui.column(this)
-        val inset = dp(this, 24)
-        content.setPadding(inset, dp(this, 12), inset, 0)
-        val value = title(this, spacingLabel(current), 18, INK)
-        add(content, value, 8)
-        val slider = SeekBar(this).apply {
-            max = WatchOptions.MAX_SPACING
-            progress = current
-            keyProgressIncrement = 1
-            contentDescription = "Pixel spacing"
-            if (Build.VERSION.SDK_INT >= 30) {
-                stateDescription = value.text
-            }
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(slider: SeekBar, progress: Int, fromUser: Boolean) {
-                    value.text = spacingLabel(progress)
-                    if (Build.VERSION.SDK_INT >= 30) {
-                        slider.stateDescription = value.text
-                    }
-                }
-                override fun onStartTrackingTouch(slider: SeekBar) {}
-                override fun onStopTrackingTouch(slider: SeekBar) {}
-            })
+    private fun saveAppearance(face: String, style: DisplayStyle?) {
+        if (watchOptions?.containsKey(WatchOptions.PROFILES) == false && face.isEmpty() && style != null) {
+            editSetting(WatchOptions.SCALING) { putString(WatchOptions.SCALING, style.scaling) }
+            editSetting(WatchOptions.COLOUR) { putString(WatchOptions.COLOUR, style.colour) }
+            editSetting(WatchOptions.SPACING) { putInt(WatchOptions.SPACING, style.spacing) }
+            return
         }
-        add(content, slider, 8)
-        add(content, text(this, "Reserve 0–${WatchOptions.MAX_SPACING}% of each pixel’s width for the gap. Set it to 0% to turn spacing off.", 15, MUTED), 8)
-        AlertDialog.Builder(this).setTitle("Pixel spacing").setView(content)
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Save") { _, _ ->
-                if (slider.progress != current) {
-                    updateWatch(WatchOptions.SPACING, "Pixel spacing saved.") {
-                        putInt(WatchOptions.SPACING, slider.progress)
-                    }
-                }
-            }.show()
+        editSetting(WatchOptions.APPEARANCE) {
+            putString(WatchOptions.ACTIVE_FACE, face)
+            if (style != null) {
+                putDataMap(WatchOptions.APPEARANCE, DataMap().also(style::writeTo))
+            }
+        }
     }
 
     private fun alwaysOnSettings(options: DataMap) {
@@ -1003,7 +1092,7 @@ class MainActivity : FragmentActivity() {
                 .setSingleChoiceItems(labels, selected) { dialog, checked ->
                     dialog.dismiss()
                     if (checked != selected) {
-                        updateWatch(WatchOptions.AOD_MODE, "Always-on display saved.") {
+                        editSetting(WatchOptions.AOD_MODE) {
                             putString(WatchOptions.AOD_MODE, modes[checked])
                         }
                     }
@@ -1013,7 +1102,7 @@ class MainActivity : FragmentActivity() {
             fun toggleDetail(label: String, key: String, defaultValue: Boolean) {
                 val enabled = options.getBoolean(key, defaultValue)
                 add(body, toggle(this, label, "", enabled) {
-                    updateWatch(key, "Always-on display saved.") { putBoolean(key, !enabled) }
+                    editSetting(key) { putBoolean(key, !enabled) }
                 }, 8)
             }
             toggleDetail("Show date", WatchOptions.AOD_DATE, WatchOptions.DEFAULT_AOD_DATE)
@@ -1030,19 +1119,62 @@ class MainActivity : FragmentActivity() {
             .setPositiveButton("Continue") { _, _ -> updateWatch(command, success) }.show()
     }
 
-    private fun updateWatch(command: String = "read", success: String? = null, configure: DataMap.() -> Unit = {}) {
-        val node = prefs.getString("watch", null) ?: run { report("Choose a watch first."); return }
+    private fun showSettingsNotice(settings: SettingsState) {
+        settingsNotice?.apply {
+            text = when {
+                settings.failed && settings.unsent -> "Changes not saved · Tap to retry or discard"
+                settings.failed -> "Watch unreachable · Tap to retry"
+                settings.saving -> "Saving changes to watch…"
+                settings.refreshing -> "Refreshing watch settings…"
+                else -> "Synced with watch · Refresh"
+            }
+            setOnClickListener {
+                when {
+                    settings.failed && settings.unsent -> AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Changes not saved")
+                        .setMessage("Keep the watch nearby and try again, or discard unsent changes and read settings from the watch.")
+                        .setPositiveButton("Retry") { _, _ -> settingsModel.retry() }
+                        .setNegativeButton("Discard") { _, _ -> settingsModel.discard() }
+                        .setNeutralButton("Cancel", null).show()
+                    settings.failed -> settingsModel.retry()
+                    else -> settingsModel.refresh()
+                }
+            }
+            isEnabled = !settings.saving && !settings.refreshing
+        }
+    }
+
+    private fun cacheWatchOptions(node: String, result: DataMap, requestStarted: Long) {
+        settingsModel.cache(node, result, requestStarted)
+    }
+
+    private fun editSetting(command: String, configure: DataMap.() -> Unit) {
+        settingsModel.edit(command, DataMap().apply(configure))
+    }
+
+    private fun updateWatch(command: String, success: String) {
+        val node = prefs.getString("watch", null) ?: run {
+            report("Choose a watch first.")
+            return
+        }
+        val origin = page
         runWatchTask {
-            val result = watchRequest(node, command, configure)
-            if (node != prefs.getString("watch", null)) return@runWatchTask
-            watchOptions = result
-            message = success.orEmpty()
-            render()
+            val started = android.os.SystemClock.elapsedRealtime()
+            val result = watchRequest(node, command)
+            if (node != prefs.getString("watch", null)) {
+                return@runWatchTask
+            }
+            cacheWatchOptions(node, result, started)
+            if (page == origin) {
+                message = success
+                render()
+            }
         }
     }
 
     private fun runWatchTask(task: suspend () -> Unit) {
         if (updatingWatch) {
+            report("A watch command is still running. Try again once it finishes.")
             return
         }
         updatingWatch = true
@@ -1196,6 +1328,8 @@ class MainActivity : FragmentActivity() {
                 .remove("relayStatus").remove("lastError").apply()
         }
         prefs.edit().putString("watch", node.id).putString("watchName", node.displayName).apply()
+        settingsModel.select(node.id)
+        watchUpdater.select(node.id)
         navigate(if (page == "Update") { "Update" } else { "Setup" })
     }
 

@@ -8,6 +8,7 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.view.MotionEvent;
 import android.view.View;
+import java.util.function.Consumer;
 import org.pebbleos.bridge.WatchOptions;
 
 final class PebbleView extends View {
@@ -83,7 +84,11 @@ final class PebbleView extends View {
             removeCallbacks(openPebbleMenu);
         }
     }
-    private final Runnable openWearApps;
+    private final Consumer<String> gestureAction;
+    private String swipeUp = WatchOptions.DEFAULT_GESTURE_UP;
+    private String swipeDown = WatchOptions.DEFAULT_GESTURE_DOWN;
+    private long gestureRevision;
+    private float firstStartX, secondStartX;
     private boolean touchOnly;
     private boolean multipleFingers;
     private int firstFinger = -1;
@@ -112,16 +117,21 @@ final class PebbleView extends View {
     private float swipeX, swipeY;
     private long ambientMinute = Long.MIN_VALUE;
     private long ambientPlacementMinute = Long.MIN_VALUE;
-    PebbleView(Context context, Runnable openWearApps) {
+    PebbleView(Context context, Consumer<String> gestureAction) {
         super(context);
         clock = new AmbientClock(context);
-        this.openWearApps = openWearApps;
+        this.gestureAction = gestureAction;
         setFocusable(true);
     }
 
     boolean faceAmbient() { return WatchOptions.AOD_PEBBLE.equals(ambientMode); }
     private boolean controlsPinned() {
         return !touchOnly && renderer.inset() != controlsToggled;
+    }
+
+    void gestureOptions(String up, String down) {
+        swipeUp = WatchOptions.validGesture(up) ? up : WatchOptions.DEFAULT_GESTURE_UP;
+        swipeDown = WatchOptions.validGesture(down) ? down : WatchOptions.DEFAULT_GESTURE_DOWN;
     }
 
     void touchOnly(boolean enabled) {
@@ -272,7 +282,7 @@ final class PebbleView extends View {
             paint.setColorFilter(null);
             return;
         }
-        renderer.draw(canvas, paint, frame, frameGeneration, getWidth(), getHeight(), controlsPinned(), display);
+        renderer.draw(canvas, paint, frame, frameGeneration, latest.legacy, getWidth(), getHeight(), controlsPinned(), display);
         RuntimeBridge.INSTANCE.frameDrawn(frameGeneration);
         if (touchOnly || (!controlsPinned() && !controlsVisible && keys.size() == 0)) {
             return;
@@ -311,7 +321,9 @@ final class PebbleView extends View {
                 firstFinger = event.getPointerId(0);
                 firstStartY = event.getY(0);
                 secondStartY = event.getY(1);
-                swipeX = (event.getX(0) + event.getX(1)) / 2;
+                firstStartX = event.getX(0);
+                secondStartX = event.getX(1);
+                gestureRevision = RuntimeBridge.INSTANCE.foregroundRevision();
             }
         }
         if (!multipleFingers) {
@@ -320,11 +332,21 @@ final class PebbleView extends View {
         if (action == MotionEvent.ACTION_POINTER_UP && firstFinger >= 0 && event.getPointerCount() == 2) {
             int firstIndex = event.findPointerIndex(firstFinger);
             firstFinger = -1;
-            if (firstIndex >= 0) {
-                float rise = Math.min(firstStartY - event.getY(firstIndex), secondStartY - event.getY(1 - firstIndex));
-                float drift = Math.abs((event.getX(0) + event.getX(1)) / 2 - swipeX);
-                if (rise >= getHeight() * .14f && drift < rise) {
-                    openWearApps.run();
+            if (firstIndex >= 0 && (event.getFlags() & MotionEvent.FLAG_CANCELED) == 0) {
+                int secondIndex = 1 - firstIndex;
+                float firstDelta = event.getY(firstIndex) - firstStartY;
+                float secondDelta = event.getY(secondIndex) - secondStartY;
+                float firstDrift = Math.abs(event.getX(firstIndex) - firstStartX);
+                float secondDrift = Math.abs(event.getX(secondIndex) - secondStartX);
+                float threshold = getHeight() * .14f;
+                if (Math.min(Math.abs(firstDelta), Math.abs(secondDelta)) >= threshold
+                        && firstDelta * secondDelta > 0
+                        && firstDrift < Math.abs(firstDelta) && secondDrift < Math.abs(secondDelta)) {
+                    String shortcut = firstDelta < 0 ? swipeUp : swipeDown;
+                    if (!"none".equals(shortcut) && ("apps".equals(shortcut)
+                            || gestureRevision == RuntimeBridge.INSTANCE.foregroundRevision())) {
+                        gestureAction.accept(shortcut);
+                    }
                 }
             }
         } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
@@ -356,7 +378,7 @@ final class PebbleView extends View {
                 float rise = swipeY - event.getY();
                 float horizontalDistance = Math.abs(event.getX() - swipeX);
                 if (rise >= getHeight() * .12f && horizontalDistance < rise) {
-                    openWearApps.run();
+                    gestureAction.accept("apps");
                 } else if (Math.abs(rise) < getHeight() * .06f && horizontalDistance < getWidth() * .06f
                         && keys.size() == 0 && touchPointer == -1) {
                     boolean toggle = !controlsToggled;

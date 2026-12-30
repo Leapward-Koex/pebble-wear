@@ -104,4 +104,33 @@ public final class DisplayOptionsTest {
         }
         assertEquals(before, roundTrip(command("read")));
     }
+
+    @Test public void profilesOverrideOnlyTheirFaceAndRejectPartialEdits() throws IOException {
+        var request = command(APPEARANCE);
+        request.putString(ACTIVE_FACE, "Winter");
+        var style = new DataMap();
+        style.putString(SCALING, "nearest");
+        style.putString(COLOUR, "sunlight");
+        style.putInt(SPACING, 10);
+        request.putDataMap(APPEARANCE, style);
+        var saved = roundTrip(request);
+        assertEquals(DEFAULT_COLOUR, saved.getString(COLOUR));
+        assertEquals(style, saved.getDataMap(PROFILES).getDataMap("Winter"));
+        var preferences = context.getSharedPreferences(RuntimeService.PREFS, Context.MODE_PRIVATE);
+        assertEquals(style, DisplayProfiles.read(preferences, "Winter"));
+        assertEquals(DEFAULT_SPACING, DisplayProfiles.read(preferences, "Summer").getInt(SPACING));
+        style.putInt(SPACING, MAX_SPACING + 1);
+        assertThrows(IllegalArgumentException.class, () -> roundTrip(request));
+        assertEquals(10, DisplayProfiles.read(preferences, "Winter").getInt(SPACING));
+        style.putInt(SPACING, 2);
+        request.putString(ACTIVE_FACE, "");
+        var general = roundTrip(request);
+        assertEquals(2, general.getInt(SPACING));
+        assertEquals(10, DisplayProfiles.read(preferences, "Winter").getInt(SPACING));
+        request.remove(APPEARANCE);
+        assertThrows(IllegalArgumentException.class, () -> roundTrip(request));
+        request.putString(ACTIVE_FACE, "Winter");
+        assertTrue(roundTrip(request).getDataMap(PROFILES).isEmpty());
+        assertEquals(style, DisplayProfiles.read(preferences, "Winter"));
+    }
 }

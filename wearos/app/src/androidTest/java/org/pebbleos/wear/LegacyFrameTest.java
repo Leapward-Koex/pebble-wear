@@ -66,4 +66,19 @@ public final class LegacyFrameTest {
         }
         assertFalse(LegacyFrame.matches(pixels));
     }
+
+    @Test public void directBufferDetectionDoesNotChangePixelsOrPosition() {
+        int[] frame = scaledFrame();
+        var words = java.nio.ByteBuffer.allocateDirect(frame.length * Integer.BYTES)
+                .order(java.nio.ByteOrder.nativeOrder()).asIntBuffer();
+        words.put(frame);
+        assertTrue(LegacyFrame.matchesBuffer(words));
+        assertEquals(frame.length, words.position());
+        int[] copy = new int[frame.length];
+        words.rewind();
+        words.get(copy);
+        assertArrayEquals(frame, copy);
+        words.put(130 * SIDE + 130, 0xffffffff);
+        assertFalse(LegacyFrame.matchesBuffer(words));
+    }
 }

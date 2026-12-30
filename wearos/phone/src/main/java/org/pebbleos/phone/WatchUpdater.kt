@@ -2,6 +2,7 @@ package org.pebbleos.phone
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -21,6 +22,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.pebbleos.bridge.WatchOptions
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.DigestInputStream
+import java.security.MessageDigest
 
 internal suspend fun Context.watchRequest(node: String, command: String, configure: DataMap.() -> Unit = {}): DataMap {
     val request = DataMap().apply {
@@ -31,13 +36,28 @@ internal suspend fun Context.watchRequest(node: String, command: String, configu
     return DataMap.fromByteArray(reply)
 }
 
+internal fun copyWatchApk(source: InputStream, destination: OutputStream, length: Long, sha256: String) {
+    val digest = MessageDigest.getInstance("SHA-256")
+    val copied = DigestInputStream(source, digest).copyTo(destination, 64 * 1024)
+    val checksum = digest.digest().joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+    if (copied != length || checksum != sha256) {
+        throw IOException("The included watch APK is incomplete.")
+    }
+}
+
 internal data class WatchUpdateState(
     val installed: Int? = null,
     val versionName: String = "",
+    val options: DataMap? = null,
+    val requestedAt: Long = 0,
+    val runtime: String = "",
     val bundledVersion: Int = 0,
     val checking: Boolean = false,
     val progress: Int? = null,
     val awaitingApproval: Boolean = false,
+    val interrupted: Boolean = false,
+    val saving: Boolean = false,
+    val saveNotice: String = "",
     val notice: String = ""
 ) {
     val bundled: Boolean
@@ -46,6 +66,26 @@ internal data class WatchUpdateState(
     val canSend: Boolean
         get() = installed != null && installed in 1 until bundledVersion &&
             !checking && progress == null && !awaitingApproval
+
+    val transferStatus: String
+        get() = when {
+            progress == 100 -> "Verifying watch update…"
+            progress != null -> "Sending watch update · $progress%"
+            awaitingApproval -> "Approve update on your watch"
+            interrupted -> "Watch update interrupted · Tap to retry"
+            else -> ""
+        }
+
+    val summary: String
+        get() = when {
+            transferStatus.isNotEmpty() -> transferStatus
+            installed == null && checking -> "Checking watch status…"
+            installed == null -> "Watch unavailable · Tap to retry"
+            installed <= 0 -> "Watch connected · Version unknown"
+            installed < bundledVersion -> "Update available · Build $installed → $bundledVersion"
+            installed == bundledVersion -> "Watch up to date · Build $installed"
+            else -> "Watch connected · Build $installed"
+        }
 }
 
 internal class WatchUpdater(private val application: Application) : AndroidViewModel(application) {
@@ -59,15 +99,22 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
     private var connection: WatchUpdateTransfer? = null
     private var verifyUntil = 0L
 
-    fun open(node: String) {
+    fun select(node: String?) {
         if (selected != node) {
+            check?.cancel()
             cancel()
             selected = node
             verifyUntil = 0L
-            current.value = WatchUpdateState()
+            current.value = WatchUpdateState(saving = current.value.saving, saveNotice = current.value.saveNotice)
         }
+    }
+
+    fun open(node: String?, showStatus: Boolean) {
+        select(node)
         visible = true
-        refresh()
+        if ((showStatus || current.value.awaitingApproval) && check?.isActive != true) {
+            refresh()
+        }
     }
 
     fun hide() {
@@ -75,8 +122,32 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
         check?.cancel()
     }
 
+    fun saveWatchApk(destination: Uri) {
+        if (current.value.saving) {
+            return
+        }
+        current.value = current.value.copy(saving = true, saveNotice = "")
+        viewModelScope.launch {
+            val notice = try {
+                withContext(Dispatchers.IO) {
+                    val bundle = WatchPayload.read(application) ?: throw IOException("No watch APK")
+                    application.assets.open(WatchPayload.ASSET).use { source ->
+                        val stream = application.contentResolver.openOutputStream(destination)
+                            ?: throw IOException("Cannot write to this location")
+                        stream.use { copyWatchApk(source, it, bundle.length, bundle.sha256) }
+                    }
+                    "Watch build ${bundle.versionCode} saved. Use your Wear OS sideloading app to install it on the watch."
+                }
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                "Couldn’t save a complete watch APK. Discard any partial copy and try another location."
+            }
+            current.value = current.value.copy(saving = false, saveNotice = notice)
+        }
+    }
+
     fun refresh(review: Boolean = false) {
-        val node = selected ?: return
+        val node = selected
         if (!visible || transfer?.isActive == true) {
             return
         }
@@ -89,6 +160,10 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
                 }
             }
             val bundledVersion = payload?.versionCode ?: 0
+            current.value = current.value.copy(bundledVersion = bundledVersion, checking = node != null)
+            if (node == null) {
+                return@launch
+            }
             var command = if (review && current.value.awaitingApproval && bundledVersion > 0) {
                 WatchOptions.REVIEW_UPDATE
             } else {
@@ -96,21 +171,29 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
             }
             do {
                 try {
+                    val requestedAt = SystemClock.elapsedRealtime()
                     val reply = withTimeout(12_000L) { application.watchRequest(node, command) }
                     val installed = reply.getInt(WatchOptions.WATCH_VERSION_CODE, 0)
                     val staged = installed in 1 until bundledVersion &&
                         reply.getInt(WatchOptions.STAGED_VERSION_CODE, 0) == bundledVersion
+                    val interrupted = current.value.interrupted && !staged && installed in 1 until bundledVersion
                     if (staged && (!current.value.awaitingApproval || command == WatchOptions.REVIEW_UPDATE)) {
                         beginVerification()
                     }
-                    current.value = WatchUpdateState(
+                    current.value = current.value.copy(
+                        checking = false,
                         installed = installed,
                         versionName = reply.getString(WatchOptions.WATCH_VERSION_NAME).orEmpty(),
+                        options = reply,
+                        requestedAt = requestedAt,
+                        runtime = reply.getString(WatchOptions.RUNTIME_STATE).orEmpty(),
                         bundledVersion = bundledVersion,
                         awaitingApproval = staged,
+                        interrupted = interrupted,
                         notice = when {
                             staged && command == WatchOptions.REVIEW_UPDATE -> "Wake your watch and open Pebble Full to review the update."
                             staged -> "Update transferred. Confirm installation on your watch."
+                            interrupted -> "The transfer was interrupted. Tap Update watch to resume."
                             else -> ""
                         }
                     )
@@ -119,6 +202,7 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
                     val last = current.value
                     current.value = last.copy(
                         installed = last.installed.takeIf { last.awaitingApproval },
+                        options = null, runtime = "",
                         checking = false, bundledVersion = bundledVersion,
                         notice = "Couldn’t reach your watch. Keep it nearby, open Pebble Full and refresh."
                     )
@@ -143,7 +227,7 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
             return
         }
         check?.cancel()
-        current.value = current.value.copy(progress = 0, notice = "")
+        current.value = current.value.copy(progress = 0, interrupted = false, notice = "")
         transfer = viewModelScope.launch {
             try {
                 val sender = WatchUpdateTransfer(application)
@@ -156,6 +240,7 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
                 transfer = null
                 refresh()
             } catch (timeout: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
                 interrupted("Transfer timed out.")
             } catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
@@ -167,7 +252,7 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
     }
 
     private fun interrupted(reason: String) {
-        current.value = current.value.copy(progress = null,
+        current.value = current.value.copy(progress = null, interrupted = true,
             notice = "$reason Reconnect and tap Update watch to retry. The transfer can resume from the last saved byte.")
     }
 
@@ -177,5 +262,10 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
         if (current.value.progress != null) {
             current.value = current.value.copy(progress = null, notice = "Transfer cancelled. Tap Update watch to resume.")
         }
+    }
+
+    override fun onCleared() {
+        connection?.close()
+        super.onCleared()
     }
 }

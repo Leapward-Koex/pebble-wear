@@ -1,6 +1,7 @@
 package org.pebbleos.wear;
 
 import android.Manifest;
+import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -33,11 +34,7 @@ public final class WatchAccessActivity extends FragmentActivity {
         title.setGravity(Gravity.CENTER);
         Ui.add(body, title);
         Ui.add(body, Ui.text(this, "Use Pebble Full on your phone for settings.", 14, Ui.MUTED));
-        button("Restart Pebble safely", () -> new AlertDialog.Builder(this)
-            .setTitle("Restart Pebble safely?")
-            .setMessage("Pebble opens at its home screen. The last app and background worker won’t reopen.")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Restart", (dialog, which) -> restart()).show());
+        button("Restart Pebble safely", () -> confirmRestart(this));
 
         permission("Activity", Manifest.permission.ACTIVITY_RECOGNITION);
         permission("Heart rate", Build.VERSION.SDK_INT >= 36
@@ -70,14 +67,22 @@ public final class WatchAccessActivity extends FragmentActivity {
         }
     }
 
-    private void restart() {
+    static void confirmRestart(Activity activity) {
+        new AlertDialog.Builder(activity)
+            .setTitle("Restart Pebble safely?")
+            .setMessage("Pebble opens at its home screen. The last app and background worker won’t reopen.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Restart", (dialog, which) -> restart(activity)).show();
+    }
+
+    private static void restart(Activity activity) {
         try {
-            RuntimeBridge.INSTANCE.start(this);
+            RuntimeBridge.INSTANCE.start(activity);
             RuntimeBridge.INSTANCE.retry();
-            startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
-            finish();
+            activity.startActivity(new Intent(activity, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
+            activity.finish();
         } catch (IOException error) {
-            Toast.makeText(this, R.string.start_failed, Toast.LENGTH_LONG).show();
+            Toast.makeText(activity, R.string.start_failed, Toast.LENGTH_LONG).show();
         }
     }
 

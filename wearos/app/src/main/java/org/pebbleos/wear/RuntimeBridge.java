@@ -9,6 +9,7 @@ import java.io.*;
 import java.nio.ByteBuffer;
 import java.util.concurrent.*;
 import org.pebbleos.bridge.DiagnosticWire;
+import org.pebbleos.bridge.WatchOptions;
 
 /** Android-side owner. No native library is loaded in the UI/health/phone process. */
 final class RuntimeBridge {
@@ -44,7 +45,9 @@ final class RuntimeBridge {
     private long scheduledExpiry, wakeThrough;
     private Runnable frameListener;
     private ServiceConnection connection;
-    private boolean requested, uiActive, bound, blocked;
+    private volatile boolean requested, blocked;
+    private boolean uiActive, bound;
+    private String activeFace = "";
     private volatile boolean desiredActive;
     private volatile boolean continuous;
     private volatile int epoch;
@@ -183,6 +186,15 @@ final class RuntimeBridge {
     boolean started() { return ready; }
     String diagnostics() { return "pid=" + pid + ", state=" + status + ", continuous=" + continuous + ", workerDeadline="+backgroundDeadline+", backgroundJobs="+backgroundJobs+", ambientCaptures="+ambientCaptures+", ambientCompleted="+ambientCompleted+", lastAmbientMs="+lastAmbientMs+", idleWatchfaceCompleted="+idleWatchfaceCompleted+", idleWatchfaceTimeouts="+idleWatchfaceTimeouts+", lastIdleWatchfaceMs="+lastIdleWatchfaceMs+", lastWarmResumeMs="+lastWarmResumeMs+", " + (hardware == null ? "hardware unavailable" : hardware.diagnostics()); }
     String status() { return status; }
+    String runtimeState() {
+        if (blocked) {
+            return "Needs restart";
+        }
+        return requested ? status : "Stopped";
+    }
+    String activeFace() {
+        return activeFace;
+    }
     int firmwarePid() { return pid; }
     private void updateFrames() {command(service->service.frames(frameListener!=null && (uiActive || ambientLease!=null)));}
     void listen(Runnable listener) { onMain(() -> { frameListener = listener; updateFrames(); if (listener != null) listener.run(); }); }
@@ -202,11 +214,11 @@ final class RuntimeBridge {
                     shared = SharedMemory.create("PebbleFrame",FirmwareService.FRAME_BYTES);
                     pixels = shared.mapReadOnly();
                     remote.attach(shared, new IFirmwareEvents.Stub() {
-                        @Override public void frame(long version) {
+                        @Override public void frame(long version, boolean legacy) {
                             synchronized (frameLock) {
                                 if (session != epoch || pixels == null) return;
                                 long next = ((long) session << 32) | (version & 0xffffffffL);
-                                frames.publish(pixels, next);
+                                frames.publish(pixels, next, legacy);
                                 generation = next;
                                 deliveredFrames++;
                             }
@@ -227,6 +239,25 @@ final class RuntimeBridge {
                                 if (error != null && !error.isEmpty()) { failed(error); return; }
                                 status = running ? sleeping ? "Sleeping" : "Running" : "Booting Pebble…";
                                 redraw();
+                            });
+                        }
+                        @Override public void foreground(int type, String name) {
+                            main.post(() -> {
+                                if (session != epoch) {
+                                    return;
+                                }
+                                foregroundType = type;
+                                String face = type == 1 && DisplayProfiles.validName(name) ? name : "";
+                                if (!face.equals(activeFace)) {
+                                    activeFace = face;
+                                    if (!face.isEmpty()) {
+                                        var preferences = context.getSharedPreferences(RuntimeService.PREFS, 0);
+                                        if (!face.equals(preferences.getString(WatchOptions.ACTIVE_FACE, ""))) {
+                                            preferences.edit().putString(WatchOptions.ACTIVE_FACE, face).apply();
+                                        }
+                                    }
+                                    redraw();
+                                }
                             });
                         }
                         @Override public void request(int kind, int value) { onHostRequest(session, kind, value); }
@@ -261,6 +292,7 @@ final class RuntimeBridge {
     private void releaseConnection() {
         warmResumeStarted = -1;
         foregroundType = -1;
+        activeFace = "";
         builtInApp = false;
         foregroundRevision++;
         main.removeCallbacks(deliverFrame);
@@ -349,10 +381,6 @@ final class RuntimeBridge {
     private void onHostRequest(int session, int kind, int value) {
         main.post(() -> {
             if (session != epoch) return;
-            if (kind == GuestForeground.EVENT) {
-                foregroundType = value;
-                return;
-            }
             if (kind == 30) {
                 if (value == idleWatchfaceToken) finishIdleWatchface(true, false);
                 return;

@@ -18,8 +18,6 @@ final class DisplayRenderer {
     private int[] pixels;
     private int[] palette;
     private long generation = Long.MIN_VALUE;
-    private boolean legacy;
-    private boolean detected;
     private Surface guestSurface;
     private Surface legacySurface;
     private DisplayShader shader;
@@ -50,23 +48,15 @@ final class DisplayRenderer {
             }
             frame.getPixels(pixels, 0, GUEST, 0, 0, GUEST, GUEST);
             generation = version;
-            detected = false;
         }
     }
 
-    void draw(Canvas canvas, Paint paint, Bitmap frame, long version, int width, int height,
+    void draw(Canvas canvas, Paint paint, Bitmap frame, long version, boolean legacy, int width, int height,
               boolean pinned, RectF display) {
         int panel = Math.min(width, height);
         float diameter = pinned ? panel * .82f : panel;
         boolean smooth = pinned || inset() || "full".equals(scaling);
         boolean passthrough = smooth && spacing == 0 && "raw".equals(colour);
-        if (!smooth) {
-            readFrame(frame, version);
-            if (!detected) {
-                legacy = LegacyFrame.matches(pixels);
-                detected = true;
-            }
-        }
         boolean direct = !smooth && legacy;
         if (direct && "double".equals(scaling)) {
             diameter = LEGACY * 2;

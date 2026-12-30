@@ -1,6 +1,7 @@
 package org.pebbleos.wear;
 oneway interface IFirmwareEvents {
-    void frame(long generation);
+    void frame(long generation, boolean legacy);
+    void foreground(int type, String name);
     void state(boolean ready, boolean parked, int pid, String error);
     void request(int kind, int value);
     void installed(boolean success);

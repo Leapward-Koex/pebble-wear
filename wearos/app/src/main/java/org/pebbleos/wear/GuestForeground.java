@@ -9,11 +9,10 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
-import java.util.function.IntConsumer;
+import java.util.function.BiConsumer;
 
 /** The launch event gives every built-in app the same ID. Ask the private guest console once. */
 final class GuestForeground implements Closeable {
-    static final int EVENT = 32;
     private static final byte[] QUERY = "\003app active\r".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] CPU_QUERY = "\003sys cpustats\r".getBytes(StandardCharsets.US_ASCII);
     private static final int EXIT_SHELL = 4;
@@ -28,16 +27,17 @@ final class GuestForeground implements Closeable {
 
     private final LocalSocket socket;
     private final OutputStream output;
-    private final IntConsumer report;
+    private final BiConsumer<Integer, String> report;
     private Step step = Step.IDLE;
     private long generation;
     private int answer;
+    private String appName = "";
     private CpuRequest pending;
     private String runLine, idleLine;
     private GuestCpuStats cpuAnswer;
     private boolean closed;
 
-    GuestForeground(LocalSocket socket, IntConsumer report) throws IOException {
+    GuestForeground(LocalSocket socket, BiConsumer<Integer, String> report) throws IOException {
         this.socket = socket;
         this.report = report;
         socket.setSoTimeout(0);
@@ -55,7 +55,7 @@ final class GuestForeground implements Closeable {
     synchronized void appChanged() {
         if (!closed) {
             generation++;
-            report.accept(-1);
+            report.accept(-1, "");
             notifyAll();
         }
     }
@@ -108,7 +108,14 @@ final class GuestForeground implements Closeable {
                 }
                 step = Step.NAME;
             }
-            case NAME -> step = line.startsWith("app name: ") ? Step.TYPE : Step.COMPLETE;
+            case NAME -> {
+                if (line.startsWith("app name: ")) {
+                    appName = line.substring("app name: ".length()).trim();
+                    step = Step.TYPE;
+                } else {
+                    step = Step.COMPLETE;
+                }
+            }
             case TYPE -> {
                 if (line.equals("is watchface: 1") || line.equals("is watchface: 0")) {
                     answer = line.endsWith("1") ? 1 : 0;
@@ -249,7 +256,7 @@ final class GuestForeground implements Closeable {
                         pending = null;
                         notifyAll();
                     } else if (exited && queried == generation && answer != -1) {
-                        report.accept(answer);
+                        report.accept(answer, answer == 1 ? appName : "");
                     }
                     runLine = idleLine = null;
                 }
@@ -269,7 +276,7 @@ final class GuestForeground implements Closeable {
             }
             closed = true;
             notifyAll();
-            report.accept(-1);
+            report.accept(-1, "");
         }
         try {
             socket.close();

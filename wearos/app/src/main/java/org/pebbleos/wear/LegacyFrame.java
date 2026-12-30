@@ -1,5 +1,7 @@
 package org.pebbleos.wear;
 
+import java.nio.IntBuffer;
+
 final class LegacyFrame {
     private static final int GUEST_SIDE = 260;
     private static final int LEGACY_SIDE = 180;
@@ -31,11 +33,15 @@ final class LegacyFrame {
     }
 
     static boolean matches(int[] pixels) {
-        return pixels != null && pixels.length == GUEST_SIDE * GUEST_SIDE
+        return pixels != null && matchesBuffer(IntBuffer.wrap(pixels));
+    }
+
+    static boolean matchesBuffer(IntBuffer pixels) {
+        return pixels.limit() == GUEST_SIDE * GUEST_SIDE
                 && matchesAxis(pixels, GUEST_SIDE, 1) && matchesAxis(pixels, 1, GUEST_SIDE);
     }
 
-    private static boolean matchesAxis(int[] pixels, int step, int stride) {
+    private static boolean matchesAxis(IntBuffer pixels, int step, int stride) {
         int leadingEdges = 0;
         int trailingEdges = 0;
         for (int index = 0; index < GUEST_SIDE; index++) {
@@ -50,14 +56,14 @@ final class LegacyFrame {
             boolean leading = false;
             boolean trailing = false;
             for (int position = start; position <= end; position += stride) {
-                int color = pixels[position];
-                if (color != pixels[position - step]) {
+                int color = pixels.get(position);
+                if (color != pixels.get(position - step)) {
                     return false;
                 }
                 // Require distinct edges on both sides of repeated lines to reject flat or shifted frames.
                 if (checkEdges) {
-                    leading |= color != pixels[position - 2 * step];
-                    trailing |= color != pixels[position + step];
+                    leading |= color != pixels.get(position - 2 * step);
+                    trailing |= color != pixels.get(position + step);
                 }
             }
             if (leading) {

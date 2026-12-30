@@ -57,6 +57,14 @@ public final class WatchLink extends WearableListenerService {
                 prefs.edit().putString(WatchOptions.DISPLAY, mode).apply();
                 if (runtime.started()) runtime.renderPolicyChanged();
             }
+            case WatchOptions.APPEARANCE -> DisplayProfiles.apply(prefs, request);
+            case WatchOptions.GESTURE_UP, WatchOptions.GESTURE_DOWN -> {
+                String gesture = request.getString(command);
+                if (!WatchOptions.validGesture(gesture)) {
+                    throw new IllegalArgumentException("Invalid gesture");
+                }
+                prefs.edit().putString(command, gesture).apply();
+            }
             case WatchOptions.SCALING, WatchOptions.COLOUR -> {
                 if (!(request.get(command) instanceof String value) ||
                         !(WatchOptions.SCALING.equals(command) ? WatchOptions.validScaling(value)
@@ -108,6 +116,13 @@ public final class WatchLink extends WearableListenerService {
         reply.putInt(WatchOptions.WATCH_VERSION_CODE, BuildConfig.VERSION_CODE);
         reply.putString(WatchOptions.WATCH_VERSION_NAME, BuildConfig.VERSION_NAME);
         reply.putInt(WatchOptions.STAGED_VERSION_CODE, WatchUpdates.stagedVersion(context));
+        reply.putString(WatchOptions.RUNTIME_STATE, runtime.runtimeState());
+        reply.putString(WatchOptions.GESTURE_UP, prefs.getString(WatchOptions.GESTURE_UP, WatchOptions.DEFAULT_GESTURE_UP));
+        reply.putString(WatchOptions.GESTURE_DOWN, prefs.getString(WatchOptions.GESTURE_DOWN, WatchOptions.DEFAULT_GESTURE_DOWN));
+        reply.putString(WatchOptions.ACTIVE_FACE, prefs.getString(WatchOptions.ACTIVE_FACE, ""));
+        reply.putDataMap(WatchOptions.PROFILES, DisplayProfiles.all(prefs));
+        var metrics = context.getResources().getDisplayMetrics();
+        reply.putInt(WatchOptions.PANEL_SIZE, Math.min(metrics.widthPixels, metrics.heightPixels));
         reply.putBoolean(WatchOptions.TOUCH_ONLY, prefs.getBoolean(WatchOptions.TOUCH_ONLY, WatchOptions.DEFAULT_TOUCH_ONLY));
         reply.putString(WatchOptions.DISPLAY, prefs.getString(WatchOptions.DISPLAY, RenderPolicy.DEFAULT_MODE));
         reply.putString(WatchOptions.SCALING, prefs.getString(WatchOptions.SCALING, WatchOptions.DEFAULT_SCALING));

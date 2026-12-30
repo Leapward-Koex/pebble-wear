@@ -26,11 +26,12 @@ internal data class DiagnosticState(
     val remaining: Int = 0,
     val error: String = "",
     val updateRequired: Boolean = false,
-    val report: DiagnosticReport? = null
+    val history: DiagnosticHistory = DiagnosticHistory()
 )
 
 internal class BatteryDiagnostics(private val application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("bridge", 0)
+    private val saved = application.getSharedPreferences("diagnosticHistoryV1", 0)
     private val current = MutableStateFlow(DiagnosticState())
     val state = current.asStateFlow()
     private var owner: String? = null
@@ -40,13 +41,35 @@ internal class BatteryDiagnostics(private val application: Application) : Androi
         if (owner != node) {
             cancel()
             owner = node
-            current.value = DiagnosticState()
+            val encoded = node?.let { saved.getString(it, null) }.orEmpty()
+            current.value = DiagnosticState(history = DiagnosticHistory.decode(encoded))
         }
     }
 
     fun duration(seconds: Int) {
         if (current.value.stage == TestStage.IDLE && seconds in durations) {
             current.value = current.value.copy(seconds = seconds)
+        }
+    }
+
+    fun showTest(index: Int, compare: Boolean) {
+        val state = current.value
+        val history = state.history
+        if (state.stage != TestStage.IDLE || index !in history.records.indices) {
+            return
+        }
+        current.value = state.copy(history = if (compare && index != history.selected) {
+            history.copy(reference = index)
+        } else {
+            history.copy(selected = index, reference = null)
+        })
+    }
+
+    fun clearHistory() {
+        val node = owner ?: return
+        if (current.value.stage == TestStage.IDLE) {
+            saved.edit().remove(node).apply()
+            current.value = current.value.copy(history = DiagnosticHistory())
         }
     }
 
@@ -62,12 +85,12 @@ internal class BatteryDiagnostics(private val application: Application) : Androi
             return
         }
         val seconds = current.value.seconds
-        current.value = DiagnosticState(stage = TestStage.STARTING, seconds = seconds)
+        current.value = current.value.copy(stage = TestStage.STARTING, error = "", updateRequired = false)
         job = viewModelScope.launch {
             try {
                 val options = request(node, "read")
                 if (options.getInt(SCHEMA, 0) != VERSION) {
-                    current.value = DiagnosticState(seconds = seconds, updateRequired = true,
+                    current.value = current.value.copy(stage = TestStage.IDLE, updateRequired = true,
                         error = "Install the included watch update to run diagnostics.")
                     return@launch
                 }
@@ -92,7 +115,10 @@ internal class BatteryDiagnostics(private val application: Application) : Androi
                     fail("The emulator stopped or restarted. Open the watch app and start a new test.")
                     return@launch
                 }
-                current.value = DiagnosticState(seconds = seconds, report = DiagnosticReport.between(start, end))
+                val record = SavedDiagnostic(System.currentTimeMillis(), BuildConfig.VERSION_CODE, DiagnosticReport.between(start, end))
+                val history = current.value.history.save(record)
+                saved.edit().putString(node, history.encode()).apply()
+                current.value = DiagnosticState(seconds = seconds, history = history)
             } catch (_: TimeoutCancellationException) {
                 fail("The watch didn’t reply in time. Keep it nearby and try again.")
             } catch (_: CancellationException) {
@@ -107,7 +133,7 @@ internal class BatteryDiagnostics(private val application: Application) : Androi
     }
 
     private fun fail(message: String) {
-        current.value = DiagnosticState(seconds = current.value.seconds, error = message)
+        current.value = current.value.copy(stage = TestStage.IDLE, remaining = 0, error = message)
     }
 
     private suspend fun request(node: String, command: String): DataMap = withTimeout(12_000L) {

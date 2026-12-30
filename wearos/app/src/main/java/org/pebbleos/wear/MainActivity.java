@@ -35,6 +35,8 @@ import android.content.Intent;
 import android.widget.Toast;
 import androidx.fragment.app.FragmentActivity;
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.wear.ambient.AmbientModeSupport;
 import org.pebbleos.bridge.WatchOptions;
 import org.pebbleos.bridge.ui.Ui;
@@ -68,6 +70,18 @@ public final class MainActivity extends FragmentActivity
     private DisplayManager displays;
     private PowerManager power;
     private int heldKeys;
+    // The guest triggers Quick Launch at 400 ms. Allow for delivery and wake latency.
+    private static final int SHORTCUT_HOLD_MS = 650;
+    private int shortcutKey = -1;
+    private boolean pendingBackShortcut;
+    private final Runnable endShortcut = this::releaseShortcut;
+    private final ActivityResultLauncher<Intent> wearApps = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), result -> {
+                if (result.getResultCode() == WearAppsActivity.RESULT_HOLD_BACK) {
+                    pendingBackShortcut = true;
+                    dispatchPendingShortcut();
+                }
+            });
     private final Runnable recheckDisplay = this::syncDisplay;
     private final Runnable returnToFace = () -> {
         if (!dailyMode() || screen != Screen.INTERACTIVE || (permissionInProgress && pebbleDialog == null)) {
@@ -85,11 +99,12 @@ public final class MainActivity extends FragmentActivity
         if (WatchOptions.REVIEW_UPDATE.equals(key) && preferences.getBoolean(key, false)) {
             postPermissionPrompt();
         }
-        if (key == null || WatchOptions.TOUCH_ONLY.equals(key)) {
+        if (key == null || WatchOptions.TOUCH_ONLY.equals(key) || WatchOptions.GESTURE_UP.equals(key)
+                || WatchOptions.GESTURE_DOWN.equals(key)) {
             applyInputOptions();
         }
         if (key == null || WatchOptions.SCALING.equals(key) || WatchOptions.COLOUR.equals(key)
-                || WatchOptions.SPACING.equals(key)) {
+                || WatchOptions.SPACING.equals(key) || DisplayProfiles.isProfile(key)) {
             applyDisplayOptions();
         }
         if (key == null || WatchOptions.AOD_MODE.equals(key) || WatchOptions.AOD_DATE.equals(key)
@@ -99,7 +114,12 @@ public final class MainActivity extends FragmentActivity
     };
     private void applyInputOptions() {
         boolean enabled = runtimeOptions.getBoolean(WatchOptions.TOUCH_ONLY, WatchOptions.DEFAULT_TOUCH_ONLY);
-        if (touchOnly != enabled && view != null) {
+        if (view == null) {
+            return;
+        }
+        view.gestureOptions(runtimeOptions.getString(WatchOptions.GESTURE_UP, WatchOptions.DEFAULT_GESTURE_UP),
+                runtimeOptions.getString(WatchOptions.GESTURE_DOWN, WatchOptions.DEFAULT_GESTURE_DOWN));
+        if (touchOnly != enabled) {
             releaseKeys();
             touchOnly = enabled;
             view.touchOnly(enabled);
@@ -109,11 +129,13 @@ public final class MainActivity extends FragmentActivity
         }
     }
 
+    private String displayedFace = "";
     private void applyDisplayOptions() {
         if (view != null) {
-            view.displayOptions(runtimeOptions.getString(WatchOptions.SCALING, WatchOptions.DEFAULT_SCALING),
-                    runtimeOptions.getString(WatchOptions.COLOUR, WatchOptions.DEFAULT_COLOUR),
-                    runtimeOptions.getInt(WatchOptions.SPACING, WatchOptions.DEFAULT_SPACING));
+            displayedFace = RuntimeBridge.INSTANCE.activeFace();
+            var style = DisplayProfiles.read(runtimeOptions, displayedFace);
+            view.displayOptions(style.getString(WatchOptions.SCALING), style.getString(WatchOptions.COLOUR),
+                    style.getInt(WatchOptions.SPACING));
         }
     }
     private void applyAmbientOptions() {
@@ -198,7 +220,7 @@ public final class MainActivity extends FragmentActivity
         });
         getWindow().getDecorView().setSystemUiVisibility(5894);
         runtimeOptions = getSharedPreferences(RuntimeService.PREFS, MODE_PRIVATE);
-        view = new PebbleView(this, () -> startActivity(new Intent(this, WearAppsActivity.class)));
+        view = new PebbleView(this, this::performGesture);
         view.hidden(true);
         view.setOnClickListener(ignored -> {
             if (RuntimeBridge.INSTANCE.recoveryBlocked()) {
@@ -240,8 +262,10 @@ public final class MainActivity extends FragmentActivity
     }
 
     private void showPendingPermission() {
-        if (!resumed || screen != Screen.INTERACTIVE || permissionInProgress || accessOpening || !hasWindowFocus() || isFinishing()
-                || getIntent().getBooleanExtra("alarm", false)) return;
+        if (!resumed || screen != Screen.INTERACTIVE || permissionInProgress || accessOpening || !hasWindowFocus()
+                || shortcutKey >= 0 || isFinishing() || getIntent().getBooleanExtra("alarm", false)) {
+            return;
+        }
         if (!guideShowing && WatchUpdates.takeReview(this)) {
             accessOpening = true;
             startActivity(new Intent(this, WatchUpdateActivity.class));
@@ -357,6 +381,7 @@ public final class MainActivity extends FragmentActivity
             syncDisplay();
             restartIdleTimer();
             postPermissionPrompt();
+            dispatchPendingShortcut();
         } else {
             if (view != null) {
                 view.releaseInput();
@@ -410,6 +435,7 @@ public final class MainActivity extends FragmentActivity
                 press(0);
             }
         }
+        dispatchPendingShortcut();
         if (keepRunning && screen == Screen.INTERACTIVE) startGuestSession();
     }
 
@@ -418,6 +444,7 @@ public final class MainActivity extends FragmentActivity
         activeBeforePause = touchOnly && homeApp && canForwardInput() && power.isInteractive()
                 && !permissionInProgress && !accessOpening && !getIntent().getBooleanExtra("alarm", false);
         resumed = false;
+        pendingBackShortcut = false;
         WatchPermissions.state(this).unregisterOnSharedPreferenceChangeListener(permissionChanges);
         runtimeOptions.unregisterOnSharedPreferenceChangeListener(displayOptionsChanged);
         syncDisplay();
@@ -432,6 +459,7 @@ public final class MainActivity extends FragmentActivity
 
     @Override protected void onDestroy() {
         if (pebbleDialog != null) pebbleDialog.dismiss();
+        releaseKeys();
         displayHandler.removeCallbacksAndMessages(null);
         displays.unregisterDisplayListener(displayChanges);
         unregisterReceiver(screenChanges);
@@ -550,6 +578,9 @@ public final class MainActivity extends FragmentActivity
         if (firmwareRequested) {
             RuntimeBridge bridge = RuntimeBridge.INSTANCE;
             bridge.listen(needsFirmware ? () -> {
+                if (!displayedFace.equals(bridge.activeFace())) {
+                    applyDisplayOptions();
+                }
                 view.newFrame();
                 refreshAmbient();
             } : null);
@@ -610,6 +641,58 @@ public final class MainActivity extends FragmentActivity
         return screen == Screen.INTERACTIVE && !guideShowing && RuntimeBridge.INSTANCE.nativeReady();
     }
 
+    private void dispatchPendingShortcut() {
+        if (pendingBackShortcut && resumed && hasWindowFocus()) {
+            pendingBackShortcut = false;
+            if (!performGesture("holdBack")) {
+                Toast.makeText(this, "Open a Pebble watchface first", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    private boolean performGesture(String action) {
+        if ("apps".equals(action)) {
+            wearApps.launch(new Intent(this, WearAppsActivity.class));
+            return true;
+        }
+        if (!canForwardInput() || !hasWindowFocus() || permissionInProgress || accessOpening
+                || heldKeys != 0 || !RuntimeBridge.INSTANCE.canOpenMenu(false)) {
+            return false;
+        }
+        if ("menu".equals(action)) {
+            press(2);
+            return true;
+        }
+        int key = switch (action) {
+            case "holdBack" -> 0;
+            case "holdUp" -> 1;
+            case "holdSelect" -> 2;
+            case "holdDown" -> 3;
+            default -> -1;
+        };
+        if (key < 0) {
+            return false;
+        }
+        onUserInteraction();
+        shortcutKey = key;
+        heldKeys |= 1 << key;
+        RuntimeBridge.INSTANCE.key(key, true);
+        displayHandler.postDelayed(endShortcut, SHORTCUT_HOLD_MS);
+        return true;
+    }
+
+    private void releaseShortcut() {
+        if (shortcutKey >= 0) {
+            displayHandler.removeCallbacks(endShortcut);
+            heldKeys &= ~(1 << shortcutKey);
+            RuntimeBridge.INSTANCE.key(shortcutKey, false);
+            shortcutKey = -1;
+            if (resumed && hasWindowFocus()) {
+                postPermissionPrompt();
+            }
+        }
+    }
+
     private void press(int key) {
         if ((heldKeys & (1 << key)) != 0) {
             return;
@@ -620,6 +703,7 @@ public final class MainActivity extends FragmentActivity
     }
 
     private void releaseKeys() {
+        releaseShortcut();
         for (int key = 0; key < 4; key++) {
             if ((heldKeys & (1 << key)) != 0) RuntimeBridge.INSTANCE.key(key, false);
         }
@@ -698,6 +782,9 @@ public final class MainActivity extends FragmentActivity
             return true;
         }
         int key = pebbleKey(keyCode);
+        if (key == shortcutKey && key >= 0) {
+            return true;
+        }
         if (key >= 0 && (heldKeys & (1 << key)) != 0) {
             heldKeys &= ~(1 << key);
             RuntimeBridge.INSTANCE.key(key, false);

@@ -1,12 +1,12 @@
 # Updating Pebble Full from a paired phone
 
-Install the watch APK manually once on a watch running a build older than 21. Open Pebble Full on both devices and select the watch in the phone app. The phone and watch must use the same package and signing certificate.
+For a first installation or a watch running a build older than 21, open **Settings → Watch update → Save included watch APK** on the phone and sideload that file once. This works before selecting a watch. Open Pebble Full on both devices and select the watch in the phone app. The phone and watch must use the same package and signing certificate.
 
 1. Install a newer bundled phone APK over the current phone app.
-2. Open **Settings → Watch update**. Check the installed and bundled versions and tap **Update watch**. Keep the devices nearby and the app open. If interrupted, retry to resume.
+2. Open **Settings → Watch update**. Check the installed and bundled versions and tap **Update watch**. Keep the devices nearby. You can navigate between pages in the companion while sending the update. Tap the progress banner to return, or use **Cancel transfer** to stop. If interrupted, retry to resume.
 3. Open Pebble Full on the watch or tap its update notification. **Show on watch** requests the prompt again.
 4. If prompted, allow installations from Pebble Full on the watch, then return to the app. Tap **Install update** and confirm in the system installer.
-5. Tap **Refresh** on the phone to check the installed build. If the watch firmware does not provide the permission screen or installer, sideload the matching standalone watch APK.
+5. The overview shows the installed build, available update, Wear OS connection and emulator status. The phone checks for installation for up to two minutes while open. Tap **Refresh** if needed. If the watch firmware does not provide the permission screen or installer, sideload the matching standalone watch APK.
 
 The transfer uses the Wear Data Layer independently of the phone relay. The watch checks the length, SHA-256, package name, watch feature, activity, current signing certificates and strictly increasing version before installation. A successful transfer means the update is waiting for approval. Installation is confirmed by checking the running watch version.
 

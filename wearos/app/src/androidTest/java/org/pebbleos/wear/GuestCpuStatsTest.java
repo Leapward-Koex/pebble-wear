@@ -46,10 +46,14 @@ public final class GuestCpuStatsTest {
     @Test public void launchTakesPriorityAndSamplingNeverLeaksIntoForegroundDetection() throws Exception {
         var sampler = Executors.newSingleThreadExecutor();
         var reports = new LinkedBlockingQueue<Integer>();
+        var names = new LinkedBlockingQueue<String>();
         try (var server = new LocalServerSocket("pebble-stats-" + UUID.randomUUID());
              var client = new LocalSocket()) {
             client.connect(server.getLocalSocketAddress());
-            try (var peer = server.accept(); var console = new GuestForeground(client, reports::add)) {
+            try (var peer = server.accept(); var console = new GuestForeground(client, (type, name) -> {
+                reports.add(type);
+                names.add(name);
+            })) {
                 peer.setSoTimeout(3000);
                 console.appChanged();
                 var sample = sampler.submit(console::cpuStats);
@@ -62,6 +66,8 @@ public final class GuestCpuStatsTest {
                 assertEquals(Integer.valueOf(-1), reports.poll());
                 assertEquals(Integer.valueOf(1), reports.poll());
                 assertTrue(reports.isEmpty());
+                assertEquals("", names.poll());
+                assertEquals("Example", names.poll());
             }
         } finally {
             sampler.shutdownNow();
@@ -71,10 +77,14 @@ public final class GuestCpuStatsTest {
     @Test public void missingExitEchoDoesNotBlockNextLaunchOrAcceptLateStats() throws Exception {
         var sampler = Executors.newSingleThreadExecutor();
         var reports = new LinkedBlockingQueue<Integer>();
+        var names = new LinkedBlockingQueue<String>();
         try (var server = new LocalServerSocket("pebble-stats-" + UUID.randomUUID());
              var client = new LocalSocket()) {
             client.connect(server.getLocalSocketAddress());
-            try (var peer = server.accept(); var console = new GuestForeground(client, reports::add)) {
+            try (var peer = server.accept(); var console = new GuestForeground(client, (type, name) -> {
+                reports.add(type);
+                names.add(name);
+            })) {
                 peer.setSoTimeout(3000);
                 var sample = sampler.submit(console::cpuStats);
                 expect(peer, "\003sys cpustats\r");

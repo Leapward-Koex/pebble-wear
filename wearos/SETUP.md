@@ -15,11 +15,15 @@ Release APKs share a dedicated signing key. Switching from a development APK sig
 
 Open **Pebble Wear**. On watches with a **Default Home app** picker, you can make Pebble Wear your Home app.
 
-As Home, turn the bezel or crown to scroll, press **Back** to go back, and tap the circle on the right to select. Swipe up from the bottom center for **All apps** in either launch mode. In the guide, check **Don’t show again** and tap **OK** to hide it on future launches.
+With virtual buttons enabled, turn the bezel or crown to scroll, press **Back** to go back, and tap the circle on the right to select. Swipe up from the bottom centre for **All apps** in either launch mode. In the guide, check **Don’t show again** and tap **OK** to hide it on future launches.
 
-In Pebble Full build 23, **hold the centre of the watch face for half a second** to open the Pebble menu in either control mode. Moving your finger or adding another finger cancels the hold. The watch checks the foreground app through its local guest console after launches. If it cannot identify the foreground, the shortcut remains available in the central half of the display diameter, including inside an unidentified app.
+**Hold the centre of the watch face for half a second** to open the Pebble menu in either control mode. Moving your finger or adding another finger cancels the hold. The watch checks the foreground app through its local guest console after launches. If it cannot identify the foreground, the shortcut remains available in the central half of the display diameter, including inside an unidentified app.
 
-When Wear OS forwards the physical Back key, Pebble receives the press and release separately. Hold Back on the face to run the Pebble Quick Launch shortcut. This defaults to **Toggle Quiet Time** and can be reassigned. A system Back action without key timing can only produce a single tap. If the watch reserves a long press, turn off Touch only and hold the on-screen left arrow.
+When Wear OS forwards the physical Back key, Pebble receives the press and release separately. Hold Back on the face to run the Pebble Quick Launch shortcut. This defaults to **Toggle Quiet Time** and can be reassigned. A system Back action without key timing can only produce a single tap. If your watch reserves a long press, use the two-finger shortcut in Touch only or hold the on-screen left arrow with virtual buttons enabled.
+
+### All apps
+
+Hold an app to pin it above the alphabetical list. Hold a pinned app to unpin it. Tap **Quick controls** to run the Pebble Back shortcut from a watchface or restart Pebble. Restarting asks for confirmation and skips reopening the last app and its background worker.
 
 ### Touch only
 
@@ -28,10 +32,13 @@ With Pebble Full build 22 or newer on both devices, open **Settings → Watch be
 | Input | Touch only enabled |
 | --- | --- |
 | One finger, including the edges and bottom | PebbleOS receives the tap, drag or swipe. |
-| Two fingers swiping up | Opens the Wear OS app list. |
+| Two fingers swiping up | Opens **All apps** by default. |
+| Two fingers swiping down on a watchface | Holds Pebble Back by default, usually toggling Quiet Time. |
 | Short press of Back | Goes back in Pebble. |
 | Short press of Home | Goes back if the watch forwards the button or relaunches Pebble Full as Home while it is already active. |
 | Crown or touch bezel | Ignored in the Pebble display. |
+
+In build 27, assign each two-finger swipe in **Settings → Watch behavior**. Choose the Wear OS app list, Pebble menu, a hold of any Pebble button or no action. Pebble actions require a recognised watchface. The app list also opens inside Pebble apps. Keep it assigned to one swipe if you want access to **Quick controls** in Touch only.
 
 The virtual buttons and their touch targets disappear. To use a Pebble app that needs Up, Select or Down, turn **Touch only** off on the phone. Wear OS can reserve hardware shortcuts, including Home.
 
@@ -53,8 +60,10 @@ With build 26 or later on both devices, open the Pebble face on your watch.
 On the phone, open **Settings → Battery diagnostics**. Choose 10, 30 or 60
 seconds and tap **Start test**. Leave the watch awake and the phone on the
 test screen. Run once with the watchface untouched, then again while scrolling
-through menus. Use **Copy report** after each run to keep the results for
-comparison. Starting a new test replaces the last result.
+through menus. Build 27 saves the last ten successful reports per watch on the
+phone. Use **Saved tests** to select a run and **Compare with** to view two
+runs side by side. **Copy both reports** puts both on the clipboard.
+Cancelling a new test or losing the watch connection leaves earlier reports intact.
 
 The phone reads watch counters at the start and end. It does not wake a parked
 emulator, hold a watch wake lock or request updates throughout the test.

@@ -260,7 +260,7 @@ final class QemuEngine extends FirmwareEngine {
                 }
             });
             LocalSocket logging = QemuMonitor.connect(console, child);
-            foreground = new GuestForeground(logging, type -> events.request(GuestForeground.EVENT, type));
+            foreground = new GuestForeground(logging, events::foreground);
             if (!BuildConfig.SHARED_FRAMEBUFFER) display = new QemuDisplay(screen, child);
             Thread frames = new Thread(this::frames, "Pebble-guest-display");
             frames.setDaemon(true); frames.start();

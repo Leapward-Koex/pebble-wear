@@ -8,6 +8,7 @@ abstract class FirmwareEngine implements AutoCloseable {
     interface Events {
         void frame();
         void request(int kind, int value);
+        default void foreground(int type, String name) {}
         default void failed(String error) {}
     }
     void framesWanted(boolean wanted) {}

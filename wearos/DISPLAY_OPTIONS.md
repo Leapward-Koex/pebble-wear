@@ -4,6 +4,14 @@ In the phone companion, choose a watch and open **Settings → Watch behavior �
 The watch saves each choice locally. The defaults are **Direct · Area**, **Paper** and **6%**.
 Changing one setting leaves the other settings, frame rate and [always-on mode](ALWAYS_ON_OPTIONS.md) intact.
 
+## Preview and presets
+
+Open **Preview & presets** to try different styles on a sample 180 px watch face. Tap the sample to compare with the saved style. Dragging the slider only updates the phone preview. Choose **Apply** to send all three values together on build 27. The phone shows pending changes immediately and sends each setting in order, keeping your latest edit for a repeated setting. Tap the status at the top to retry or discard unsent changes after a connection failure.
+
+Named presets are stored on the phone. To use one, select it, preview it and apply. Renaming or deleting a preset leaves the watch unchanged.
+
+Under **Apply to**, choose **Watch default** or the last face seen on the watch. To add another face, open it on the watch and tap **Refresh** in Watch behavior. Existing profiles are also listed for editing or removal. The watch keeps up to 64 profiles. PebbleOS reports the face name in its existing launch check. Faces with the same name share a profile. Other apps, menus and unidentified faces use the default. Ambient display settings are independent.
+
 ## Scaling
 
 | Mode | Behaviour |
@@ -29,7 +37,7 @@ The pixel spacing slider reserves 0–20% of each source cell along its right an
 
 Build 23 targets up to **36 fps** in Smooth mode, matching the existing 28 ms PebbleOS animation interval. Balanced and Battery saver retain their 34 ms and 100 ms intervals. Power saving and moderate or higher thermal status limit delivery to 10 fps. The emulator waits for a guest draw and continues to sleep between updates. The selected rate is a ceiling, so fewer frames are expected on static screens and short animations.
 
-On Android 13 and later, hardware canvases use a runtime shader for pixel scaling, colour and gaps. The same sampling tables drive the software fallback. The display swaps two reusable bitmaps and presents the newest complete frame. The ambient clock and watch-face snapshots use their existing rendering paths.
+On Android 13 and later, hardware canvases use a runtime shader for pixel scaling, colour and gaps. The same sampling tables drive the software fallback. The firmware service checks the shared pixel buffer directly for the legacy scaling pattern. It sends the result with the frame, avoiding a second full-frame bitmap read on the UI thread in the shader path. The display swaps two reusable bitmaps and presents the newest complete frame. The ambient clock and watch-face snapshots use their existing rendering paths.
 
 ## Checks on a watch
 

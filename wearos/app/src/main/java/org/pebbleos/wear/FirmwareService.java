@@ -27,6 +27,7 @@ public final class FirmwareService extends Service implements NativeEngine.Event
     private IFirmwareEvents events;
     private SharedMemory shared;
     private ByteBuffer pixels;
+    private java.nio.IntBuffer frameWords;
     private boolean booted, outstanding, dirty;
     private volatile boolean wanted;
     private long generation, nextFrame;
@@ -53,7 +54,10 @@ public final class FirmwareService extends Service implements NativeEngine.Event
                 if (events != null) { memory.close(); return; }
                 try {
                     if (memory.getSize() != FRAME_BYTES) throw new IOException("Invalid framebuffer");
-                    shared = memory; pixels = memory.mapReadWrite(); events = callback;
+                    shared = memory;
+                    pixels = memory.mapReadWrite().order(java.nio.ByteOrder.nativeOrder());
+                    frameWords = pixels.asIntBuffer();
+                    events = callback;
                     callback.asBinder().linkToDeath(() -> Process.killProcess(Process.myPid()), 0);
                     if (!booted) { booted = true; boot(); }
                     emitState("");
@@ -175,12 +179,21 @@ public final class FirmwareService extends Service implements NativeEngine.Event
         if (copied == generation) return;
         generation = copied; outstanding = true;
         if (!BuildConfig.FULL_EMULATION) nextFrame = SystemClock.elapsedRealtime() + frameInterval;
-        try { events.frame(generation); } catch (RemoteException ignored) {}
+        try { events.frame(generation, LegacyFrame.matchesBuffer(frameWords)); } catch (RemoteException ignored) {}
     }
     private final Runnable publishFrame = this::publish;
     private void finishInstall(boolean result) {
         installPending.set(false);
         if (events != null) try { events.installed(result); } catch (RemoteException ignored) {}
+    }
+    @Override public void foreground(int type, String name) {
+        main.post(() -> {
+            if (events != null) {
+                try {
+                    events.foreground(type, name);
+                } catch (RemoteException ignored) {}
+            }
+        });
     }
     @Override public void request(int kind, int value) {
         main.post(() -> {

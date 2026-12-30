@@ -26,7 +26,7 @@ public final class AmbientModesTest {
         Bitmap withBattery = image();
         Bitmap off = image();
         instrumentation.runOnMainSync(() -> {
-            var view = new PebbleView(context, () -> {});
+            var view = new PebbleView(context, ignored -> {});
             view.layout(0, 0, SIDE, SIDE);
             view.ambientOptions(AOD_MINIMAL, false, false);
             view.ambient(true);
@@ -59,7 +59,7 @@ public final class AmbientModesTest {
         var hidden = image();
         var restored = image();
         instrumentation.runOnMainSync(() -> {
-            var view = new PebbleView(instrumentation.getTargetContext(), () -> {});
+            var view = new PebbleView(instrumentation.getTargetContext(), ignored -> {});
             view.layout(0, 0, SIDE, SIDE);
             view.ambientOptions(AOD_MINIMAL, true, true);
             view.ambientCapabilities(true, true);
