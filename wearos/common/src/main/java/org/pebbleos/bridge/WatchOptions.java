@@ -14,6 +14,12 @@ public final class WatchOptions {
     public static final String GESTURE_DOWN = "gestureDown";
     public static final String DEFAULT_GESTURE_UP = "apps";
     public static final String DEFAULT_GESTURE_DOWN = "holdBack";
+    public static final String LAUNCHER_LAYOUT = "launcherLayout";
+    public static final String LAUNCHER_GRID = "grid";
+    public static final String LAUNCHER_LIST = "list";
+    public static final String DEFAULT_LAUNCHER_LAYOUT = LAUNCHER_GRID;
+    public static final String FREQUENT_APPS = "frequentApps";
+    public static final boolean DEFAULT_FREQUENT_APPS = true;
     public static final String APPEARANCE = "appearance";
     public static final String ACTIVE_FACE = "activeFace";
     public static final String PROFILES = "profiles";
@@ -55,6 +61,10 @@ public final class WatchOptions {
 
     public static boolean validDisplay(String value) {
         return "saver".equals(value) || "balanced".equals(value) || "smooth".equals(value);
+    }
+
+    public static boolean validLauncherLayout(String value) {
+        return LAUNCHER_GRID.equals(value) || LAUNCHER_LIST.equals(value);
     }
 
     public static boolean validScaling(String value) {

@@ -7,10 +7,11 @@ import java.util.*;
 public final class BackupSettings {
     private static final String PROFILE = "profile.";
     private static final Set<String> FLAGS = new HashSet<>(Arrays.asList(WatchOptions.TOUCH_ONLY, WatchOptions.AOD_DATE,
-            WatchOptions.AOD_BATTERY, WatchOptions.KEEP_RUNNING, WatchOptions.ADAPTIVE_SLEEP));
+            WatchOptions.AOD_BATTERY, WatchOptions.KEEP_RUNNING, WatchOptions.ADAPTIVE_SLEEP,
+            WatchOptions.FREQUENT_APPS));
     private static final Set<String> STYLES = new HashSet<>(Arrays.asList(WatchOptions.DISPLAY, WatchOptions.GESTURE_UP,
             WatchOptions.GESTURE_DOWN, WatchOptions.SCALING, WatchOptions.COLOUR, WatchOptions.AOD_MODE,
-            AmbientStyle.KEY));
+            WatchOptions.LAUNCHER_LAYOUT, AmbientStyle.KEY));
 
     private BackupSettings() {}
 
@@ -119,6 +120,7 @@ public final class BackupSettings {
     private static boolean validStyle(String key, String value) {
         return switch (key) {
             case WatchOptions.DISPLAY -> WatchOptions.validDisplay(value);
+            case WatchOptions.LAUNCHER_LAYOUT -> WatchOptions.validLauncherLayout(value);
             case WatchOptions.GESTURE_UP, WatchOptions.GESTURE_DOWN -> WatchOptions.validGesture(value);
             case WatchOptions.SCALING -> WatchOptions.validScaling(value);
             case WatchOptions.COLOUR -> WatchOptions.validColour(value);

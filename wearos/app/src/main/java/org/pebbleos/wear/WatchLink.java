@@ -73,6 +73,12 @@ public final class WatchLink extends WearableListenerService {
                 if (runtime.started()) runtime.renderPolicyChanged();
             }
             case WatchOptions.APPEARANCE -> DisplayProfiles.apply(prefs, request);
+            case WatchOptions.LAUNCHER_LAYOUT -> {
+                if (!(request.get(command) instanceof String layout) || !WatchOptions.validLauncherLayout(layout)) {
+                    throw new IllegalArgumentException("Invalid app launcher layout");
+                }
+                prefs.edit().putString(command, layout).apply();
+            }
             case WatchOptions.GESTURE_UP, WatchOptions.GESTURE_DOWN -> {
                 String gesture = request.getString(command);
                 if (!WatchOptions.validGesture(gesture)) {
@@ -102,7 +108,7 @@ public final class WatchLink extends WearableListenerService {
                 }
                 prefs.edit().putString(command, mode).apply();
             }
-            case WatchOptions.AOD_DATE, WatchOptions.AOD_BATTERY, WatchOptions.TOUCH_ONLY -> {
+            case WatchOptions.AOD_DATE, WatchOptions.AOD_BATTERY, WatchOptions.TOUCH_ONLY, WatchOptions.FREQUENT_APPS -> {
                 if (!(request.get(command) instanceof Boolean enabled)) {
                     throw new IllegalArgumentException("Expected a boolean watch setting");
                 }
@@ -156,6 +162,10 @@ public final class WatchLink extends WearableListenerService {
         reply.putString(WatchOptions.RUNTIME_STATE, runtime.runtimeState());
         reply.putString(WatchOptions.GESTURE_UP, prefs.getString(WatchOptions.GESTURE_UP, WatchOptions.DEFAULT_GESTURE_UP));
         reply.putString(WatchOptions.GESTURE_DOWN, prefs.getString(WatchOptions.GESTURE_DOWN, WatchOptions.DEFAULT_GESTURE_DOWN));
+        reply.putString(WatchOptions.LAUNCHER_LAYOUT,
+                prefs.getString(WatchOptions.LAUNCHER_LAYOUT, WatchOptions.DEFAULT_LAUNCHER_LAYOUT));
+        reply.putBoolean(WatchOptions.FREQUENT_APPS,
+                prefs.getBoolean(WatchOptions.FREQUENT_APPS, WatchOptions.DEFAULT_FREQUENT_APPS));
         reply.putString(WatchOptions.ACTIVE_FACE, prefs.getString(WatchOptions.ACTIVE_FACE, ""));
         reply.putDataMap(WatchOptions.PROFILES, DisplayProfiles.all(prefs));
         var metrics = context.getResources().getDisplayMetrics();

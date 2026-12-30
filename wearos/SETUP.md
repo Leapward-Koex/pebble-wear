@@ -23,7 +23,31 @@ When Wear OS forwards the physical Back key, Pebble receives the press and relea
 
 ### All apps
 
-Hold an app to pin it above the alphabetical list. Hold a pinned app to unpin it. Tap **Quick controls** to run the Pebble Back shortcut from a watchface or restart Pebble. Restarting asks for confirmation and skips reopening the last app and its background worker.
+Build 29 opens a three-column grid by default. From the watchface, swipe up
+with two fingers in Touch only mode or swipe up from the bottom centre with
+virtual buttons. A crown or bezel can also scroll the grid.
+
+- Tap the overlapping circles at the top to open Samsung’s **Recent apps**.
+  When the watch does not expose that shortcut, the sliders for **Quick
+  controls** take its place.
+- Hold an app icon to pin or unpin it. A small mint pin marks favourites. The
+  grid keeps your existing Pebble pins and adds new ones in the order you pin
+  them. The complete alphabetical grid stays below the featured area.
+- The first six featured positions fill with pins, then apps you often launch
+  here. If you pin more than six apps, all pins remain visible. An unpinned app
+  may still be suggested. New installations start learning after the first
+  successful launch. The watch stores scores locally and gives more weight to
+  recent launches. It does not import Samsung’s history, folders or app order.
+- On the phone, open **Settings → Watch behavior → Wear OS apps**. Choose
+  **Classic list** to return to the labelled list or disable **Show frequently
+  used apps** to keep only pins above the full grid. Both choices pause learning.
+  Backups include these settings. Pins and launch scores stay on the watch.
+
+With Samsung Recents available, hold the circles or tap the sliders at the start
+of the full grid to open **Quick controls**. You can reset suggestions without
+losing your pins, run the Pebble Back shortcut from a watchface or restart
+Pebble. Restarting asks for confirmation and skips reopening the last app and
+its background worker.
 
 ### Touch only
 

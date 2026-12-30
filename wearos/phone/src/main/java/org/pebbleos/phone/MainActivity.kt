@@ -737,7 +737,7 @@ class MainActivity : FragmentActivity() {
             val relay = prefs.getBoolean("relay", false)
             add(body, toggle(this, "Phone connection", if (relay) "On" else "Off", relay) { setPhoneConnection(!relay) }, 8)
         }
-        row("Watch behavior", "Touch controls, display appearance, always-on display and background activity.") { navigate("Watch") }
+        row("Watch behavior", "Touch controls, app launcher, display appearance and background activity.") { navigate("Watch") }
         row("Watch update", "Check the installed version and send an update from this phone.") { navigate("Update") }
         row("Backup & restore", "Save Pebble data locally, export to Drive or restore a backup.") {
             if (prefs.contains("watch")) {
@@ -1050,6 +1050,7 @@ class MainActivity : FragmentActivity() {
         } else {
             copy("Update Pebble Full on the watch to enable Touch only.")
         }
+        launcherSettings(options)
         appearanceSettings(options)
         section("Battery & performance")
         val labels = arrayOf("Battery saver · up to 10 fps", "Balanced · up to 30 fps", "Smooth · up to 36 fps")
@@ -1138,6 +1139,38 @@ class MainActivity : FragmentActivity() {
                     }
                 }.setNegativeButton("Cancel", null).show()
         }
+    }
+
+    private fun launcherSettings(options: DataMap) {
+        if (!options.containsKey(WatchOptions.LAUNCHER_LAYOUT)) {
+            return
+        }
+        section("Wear OS apps")
+        val layouts = arrayOf(WatchOptions.LAUNCHER_GRID, WatchOptions.LAUNCHER_LIST)
+        val labels = arrayOf("Grid · 3 icons across", "Classic list")
+        val selected = layouts.indexOf(options.getString(WatchOptions.LAUNCHER_LAYOUT, WatchOptions.DEFAULT_LAUNCHER_LAYOUT))
+            .coerceAtLeast(0)
+        row("App launcher", labels[selected]) {
+            AlertDialog.Builder(this).setTitle("App launcher")
+                .setSingleChoiceItems(labels, selected) { dialog, index ->
+                    dialog.dismiss()
+                    if (index != selected) {
+                        editSetting(WatchOptions.LAUNCHER_LAYOUT) {
+                            putString(WatchOptions.LAUNCHER_LAYOUT, layouts[index])
+                        }
+                    }
+                }.setNegativeButton("Cancel", null).show()
+        }
+        if (layouts[selected] == WatchOptions.LAUNCHER_GRID && options.containsKey(WatchOptions.FREQUENT_APPS)) {
+            val enabled = options.getBoolean(WatchOptions.FREQUENT_APPS, WatchOptions.DEFAULT_FREQUENT_APPS)
+            add(body, toggle(this, "Show frequently used apps",
+                "Show up to six apps you often open from this launcher. Your watch learns from those launches without needing usage access.", enabled) {
+                editSetting(WatchOptions.FREQUENT_APPS) {
+                    putBoolean(WatchOptions.FREQUENT_APPS, !enabled)
+                }
+            }, 8)
+        }
+        copy("Touch and hold an app on your watch to pin or unpin it.")
     }
 
     private fun appearanceSettings(options: DataMap) {

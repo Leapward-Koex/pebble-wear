@@ -17,7 +17,8 @@ public class BackupWireTest {
     private static final Map<String, Object> SETTINGS = Map.of(
             WatchOptions.TOUCH_ONLY, true, WatchOptions.AOD_DATE, false, AmbientStyle.KEY, AmbientStyle.DEFAULT,
             WatchOptions.GESTURE_UP, "menu", WatchOptions.SPACING, 6, "profile.Snow", "area,paper,6",
-            WatchOptions.RUNNING_APPS, Set.of("Run", "Timer"), WatchOptions.ADAPTIVE_SLEEP, true);
+            WatchOptions.RUNNING_APPS, Set.of("Run", "Timer"), WatchOptions.ADAPTIVE_SLEEP, true,
+            WatchOptions.LAUNCHER_LAYOUT, WatchOptions.LAUNCHER_LIST, WatchOptions.FREQUENT_APPS, false);
 
     private File image() throws IOException {
         File flash = directory.newFile();
@@ -49,6 +50,19 @@ public class BackupWireTest {
         data.writeUTF(WatchOptions.CONNECTION);
         data.writeBoolean(true);
         assertThrows(IOException.class, () -> BackupSettings.decode(unknown.toByteArray()));
+    }
+
+    @Test public void launcherPreferencesAreOptionalAndValidated() throws Exception {
+        var older = Map.of(WatchOptions.TOUCH_ONLY, true);
+        assertEquals(older, BackupSettings.decode(BackupSettings.encode(older)));
+        assertEquals(WatchOptions.LAUNCHER_GRID, WatchOptions.DEFAULT_LAUNCHER_LAYOUT);
+        assertTrue(WatchOptions.DEFAULT_FREQUENT_APPS);
+        var current = Map.of(WatchOptions.LAUNCHER_LAYOUT, WatchOptions.LAUNCHER_GRID,
+                WatchOptions.FREQUENT_APPS, true);
+        assertEquals(current, BackupSettings.decode(BackupSettings.encode(current)));
+        assertThrows(IOException.class, () -> BackupSettings.encode(Map.of(WatchOptions.LAUNCHER_LAYOUT, "other")));
+        assertThrows(IOException.class, () -> BackupSettings.encode(Map.of(WatchOptions.LAUNCHER_LAYOUT, false)));
+        assertThrows(IOException.class, () -> BackupSettings.encode(Map.of(WatchOptions.FREQUENT_APPS, "true")));
     }
 
     @Test public void damagedOrIncompatibleArchiveCannotBeRestored() throws Exception {
