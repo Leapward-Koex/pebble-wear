@@ -35,6 +35,27 @@ public final class GuestCpuStatsTest {
         assertNotNull(GuestCpuStats.parse("run 0 ms (0 %)", "wfi 3000000000 ms (100 %)", "total 3000000000 ms"));
     }
 
+    @Test public void logCapturesFaultDuringQueryAndDrainsBeforeEnd() throws Exception {
+        var lines = new LinkedBlockingQueue<String>();
+        try (var server = new LocalServerSocket("pebble-log-" + UUID.randomUUID());
+             var client = new LocalSocket()) {
+            client.connect(server.getLocalSocketAddress());
+            try (var peer = server.accept(); var console = new GuestForeground(client, (type, name) -> {},
+                    lines::add, () -> lines.add("end"))) {
+                peer.setSoTimeout(3000);
+                console.appChanged();
+                expect(peer, "\003app active\r");
+                peer.getOutputStream().write(("pebble> app active\r\nApp fault!\r\nPC: 0x1234 LR: 0xabcd")
+                        .getBytes(StandardCharsets.US_ASCII));
+                peer.shutdownOutput();
+                assertEquals("pebble> app active", lines.poll(2, TimeUnit.SECONDS));
+                assertEquals("App fault!", lines.poll(2, TimeUnit.SECONDS));
+                assertEquals("PC: 0x1234 LR: 0xabcd", lines.poll(2, TimeUnit.SECONDS));
+                assertEquals("end", lines.poll(2, TimeUnit.SECONDS));
+            }
+        }
+    }
+
     @Test public void malformedOrInconsistentCountersAreUnavailable() {
         assertNull(GuestCpuStats.parse(WFI, RUN, TOTAL));
         assertNull(GuestCpuStats.parse(RUN, "wfi 947", TOTAL));

@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** A native failure kills :firmware, leaving the Android UI and hardware owner alive. */
 public final class FirmwareService extends Service implements NativeEngine.Events {
     static final int FRAME_BYTES = 260 * 260 * 4;
+    static final int SHARED_BYTES = FRAME_BYTES + FirmwareConsole.BYTES;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService input = Executors.newSingleThreadExecutor();
     private final AtomicBoolean installPending = new AtomicBoolean();
@@ -28,6 +29,8 @@ public final class FirmwareService extends Service implements NativeEngine.Event
     private SharedMemory shared;
     private ByteBuffer pixels;
     private java.nio.IntBuffer frameWords;
+    private FirmwareConsole console;
+    private final AtomicBoolean faultPending = new AtomicBoolean();
     private boolean booted, outstanding, dirty;
     private volatile boolean wanted;
     private long generation, nextFrame;
@@ -53,9 +56,11 @@ public final class FirmwareService extends Service implements NativeEngine.Event
             main.post(() -> {
                 if (events != null) { memory.close(); return; }
                 try {
-                    if (memory.getSize() != FRAME_BYTES) throw new IOException("Invalid framebuffer");
+                    if (memory.getSize() != SHARED_BYTES) throw new IOException("Invalid shared memory");
                     shared = memory;
                     pixels = memory.mapReadWrite().order(java.nio.ByteOrder.nativeOrder());
+                    synchronized (FirmwareService.this) { console = new FirmwareConsole(pixels); }
+                    pixels.limit(FRAME_BYTES);
                     frameWords = pixels.asIntBuffer();
                     events = callback;
                     callback.asBinder().linkToDeath(() -> Process.killProcess(Process.myPid()), 0);
@@ -217,9 +222,23 @@ public final class FirmwareService extends Service implements NativeEngine.Event
             if (events != null) try { events.request(kind,value); } catch (RemoteException ignored) {}
         });
     }
+    private final Runnable reportFault = () -> {
+        faultPending.set(false);
+        if (events != null) try { events.fault(); } catch (RemoteException ignored) {}
+    };
+    @Override public synchronized void log(String line) {
+        if (console == null) return;
+        console.append(line);
+        // PebbleOS can kill just one app. Allow the following PC/LR lines
+        // to arrive, and fold a full guest exit into the recovery report.
+        if (FirmwareConsole.isFault(line) && faultPending.compareAndSet(false, true))
+            main.postDelayed(reportFault, 300);
+    }
     @Override public void failed(String error) { main.post(() -> emitState(error)); }
     @Override public void onDestroy() {
         engine.close();
+        synchronized (this) { console = null; }
+        main.removeCallbacks(reportFault);
         if (pixels != null) SharedMemory.unmap(pixels);
         if (shared != null) shared.close();
         input.shutdownNow(); super.onDestroy(); Process.killProcess(Process.myPid());

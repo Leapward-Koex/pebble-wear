@@ -21,6 +21,7 @@ internal class PhoneNavigation {
                 "Setup" -> trail.add("Overview")
                 "Computer" -> trail.addAll(listOf("Overview", "Setup"))
                 "HealthData" -> trail.add("Health")
+                "Report" -> trail.addAll(listOf("Settings", "Reports"))
                 else -> trail.add("Settings")
             }
         }
@@ -43,7 +44,7 @@ internal class PhoneNavigation {
     companion object {
         val tabs = setOf("Overview", "Health", "Settings")
         private val pages = tabs + setOf("HealthData", "Setup", "Computer", "Diagnostics", "Backups",
-            "Display", "Controls", "Battery", "Recovery", "About", "Update", "Notifications")
+            "Display", "Controls", "Battery", "Recovery", "Reports", "Report", "About", "Update", "Notifications")
 
         fun destination(page: String?) = when (page) {
             "Shizuku" -> "Setup"

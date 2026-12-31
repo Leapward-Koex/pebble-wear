@@ -4,6 +4,8 @@ import android.content.*;
 import android.os.SystemClock;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import com.google.android.gms.wearable.DataMap;
+import org.pebbleos.bridge.WatchOptions;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import static org.junit.Assert.*;
@@ -37,6 +39,16 @@ public final class RecoveryTest {
         assertEquals(ui,android.os.Process.myPid());
         assertTrue("Firmware did not restart independently",RuntimeBridge.INSTANCE.nativeReady());
         assertNotEquals(previous,RuntimeBridge.INSTANCE.firmwarePid());
+        var request = new DataMap();
+        request.putString(WatchOptions.COMMAND, WatchOptions.CRASH_REPORTS);
+        var reply = DataMap.fromByteArray(WatchLink.applyOptions(context, request).toByteArray());
+        var reports = reply.getStringArrayList(WatchOptions.CRASH_REPORTS);
+        assertNotNull(reports);
+        assertFalse(reports.isEmpty());
+        assertTrue(reports.get(0).contains("Firmware PID: " + previous + " "));
+        assertTrue(reports.get(0).contains(BuildConfig.GUEST_SHA256));
+        request.putString(WatchOptions.COMMAND, "read");
+        assertFalse(WatchLink.applyOptions(context, request).containsKey(WatchOptions.CRASH_REPORTS));
         if (guest > 0) {
             boolean alive = true;
             for (int i = 0; i < 100; i++) {

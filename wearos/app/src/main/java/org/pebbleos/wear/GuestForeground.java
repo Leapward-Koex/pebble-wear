@@ -10,6 +10,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 /** The launch event gives every built-in app the same ID. Ask the private guest console once. */
 final class GuestForeground implements Closeable {
@@ -38,13 +39,21 @@ final class GuestForeground implements Closeable {
     private boolean closed;
 
     GuestForeground(LocalSocket socket, BiConsumer<Integer, String> report) throws IOException {
+        this(socket, report, line -> {}, () -> {});
+    }
+
+    GuestForeground(LocalSocket socket, BiConsumer<Integer, String> report,
+                    Consumer<String> log, Runnable onEnd) throws IOException {
         this.socket = socket;
         this.report = report;
         socket.setSoTimeout(0);
         BufferedReader reader = new BufferedReader(
                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
         output = socket.getOutputStream();
-        Thread logger = new Thread(() -> readLog(reader), "Pebble-guest-log");
+        Thread logger = new Thread(() -> {
+            try { readLog(reader, log); }
+            finally { onEnd.run(); }
+        }, "Pebble-guest-log");
         logger.setDaemon(true);
         logger.start();
         Thread queries = new Thread(this::queryConsole, "Pebble-guest-foreground");
@@ -86,10 +95,12 @@ final class GuestForeground implements Closeable {
         }
     }
 
-    private void readLog(BufferedReader reader) {
+    private void readLog(BufferedReader reader, Consumer<String> log) {
         try {
             String line;
             while ((line = reader.readLine()) != null) {
+                // Keep fault lines even if a console query is in flight.
+                log.accept(line);
                 if (!consume(line)) {
                     Log.d("PebbleFirmware", line);
                 }

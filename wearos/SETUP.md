@@ -181,6 +181,18 @@ If a watchface responds slowly to movement, turn **Adaptive motion** off
 to send every reading again. The change takes effect on the connected
 watch without restarting Pebble.
 
+## Get a crash report from the phone
+
+Install matching builds with crash reporting on both devices. Once you've selected your paired watch, you can retrieve reports without a computer, ADB, Shizuku or the official Pebble app.
+
+1. After PebbleOS crashes, open **Settings → Crash reports** in the companion on the phone. The newest report appears first. Use **Refresh reports** to check again.
+2. Tap a report to review it. If the watch froze or an app closed without a report, tap **Get current log** before restarting Pebble Full. This reads the running session without replacing any saved reports.
+3. Tap **Save text file** to attach the file to a bug report, or **Share text** to choose a recipient. Include what you were doing just before the failure.
+
+The watch keeps the last three detected firmware failures and app faults in private storage. Reports include the time, build, watch model, failure reason and up to 16 KiB of recent PebbleOS and emulator output. They may contain private text such as song titles or notifications. Review before sharing. **Clear reports on watch** removes the saved reports from the watch. Any files you saved separately remain on your phone.
+
+These are diagnostic logs. They don't contain a full memory dump. Crashes before installation and simultaneous loss of both watch app processes may leave no report.
+
 ## Battery diagnostics
 
 ### Everyday use
