@@ -77,20 +77,29 @@ References:
 ## Short background events
 
 Under **Settings → Battery**, **Sleep sooner after phone activity** is
-experimental and off by default.
-An awake guest gets at least 900 ms after an incoming phone frame and 500 ms
-after an outgoing reply. Startup, reconnects and wakes from sleep begin with
-the usual 1,500 ms. Turn the setting off to keep that full window after every
-frame if sync becomes unreliable.
+experimental and off by default. With it on, an awake guest starts with 900 ms
+after an incoming phone frame and 500 ms after an outgoing reply. Startup,
+reconnects and wakes from sleep begin with the usual 1,500 ms. Turn it off
+to keep the full window after every frame and disable batching.
 
-With the setting on, a single incoming AppMessage that wakes a parked watchface
-can finish early. PebbleOS acknowledges a successful delivery after the face's
-inbox callback returns. When the relay has forwarded that acknowledgement on
-the same connection, the watch keeps 500 ms for follow-up work. This works
-across watchfaces without changing message contents or frequency. An intervening
-frame, mismatched transaction, negative acknowledgement, failed write or slow
-reply keeps the normal timeout. Phone traffic has its own deadline, so a reply
-cannot shorten other work.
+Across watchfaces, the relay delivers the first background AppMessage
+immediately. If more arrive before PebbleOS acknowledges delivery, it queues
+up to three more and sends them in order during the same wake. PebbleOS
+acknowledges each successful delivery after the inbox callback returns. The
+relay forwards that reply to the phone before sending the next message.
+This preserves the watchface's own automatic location settings and data.
+
+Only complete AppMessage pushes up to 2,048 bytes qualify. The queue has a
+fixed 600 ms timeout from the first push. Reaching that timeout, a full queue,
+a repeated transaction ID, other incoming traffic, an unexpected AppMessage
+reply or returning to interactive use restores ordinary forwarding. A closed
+connection never replays messages on the next connection.
+
+Once the watch has forwarded a matching positive reply, it can shorten the
+phone deadline to 350 ms after the first reply and 200 ms after each follow-up.
+This also works when the phone waits for a reply before sending the next
+update. Earlier grace periods still apply. A failed write or an ambiguous
+reply keeps the normal deadline. Other work has independent deadlines.
 
 Alarms and snoozes retain a 30-second window until Pebble confirms dismissal
 or snooze. Acknowledgement leaves up to one second to finish. Overlapping
@@ -116,10 +125,14 @@ and protocol endpoint. It retains no message bodies. A wake counts when
 QEMU goes from parked to running. The first trigger is recorded separately
 from replies and later frames. The 9–11 second gap counts help identify
 periodic traffic. Time until QEMU parks includes any work that extends a wake.
-For AppMessage traffic, **Shortened waits** counts the phone deadlines that
-were reduced. Compare **mean … ms running per confirmed wake** on the
-incoming AppMessage line with the setting on and off. Keep the same face and
-phone connection for both tests. The number of wakes may stay the same.
+For AppMessage traffic, **Batches** counts groups where at least one more
+push arrived while a reply was pending. **Queued follow-ups** counts those
+extra pushes. **Shortened waits** shows how often a reply reduced the phone
+deadline, including a separate count for follow-ups. A phone that waits for
+each reply may show zero batches and still benefit from shorter waits.
+Compare **mean … ms running per confirmed wake** on the incoming AppMessage
+line, total time running outside active use and QEMU CPU time. Keep the face,
+location mode and phone connection the same. The wake count may stay the same.
 
 The test does not poll the watch, hold a wake lock or change sleep settings.
 The watch limits events to the 10-minute window even if retrieval is late.

@@ -53,7 +53,8 @@ final class RuntimeBridge {
     private Runnable frameListener;
     private ServiceConnection connection;
     private volatile boolean requested, blocked;
-    private boolean uiActive, bound;
+    private volatile boolean uiActive;
+    private boolean bound;
     private String activeFace = "";
     private volatile boolean desiredActive;
     private volatile boolean continuous;
@@ -290,6 +291,7 @@ final class RuntimeBridge {
                                     return;
                                 }
                                 foregroundType = type;
+                                if (type != 1) endPhoneBatch();
                                 setCurrentApp(type == 0 && DisplayProfiles.validName(name) ? name : "");
                                 String face = type == 1 && DisplayProfiles.validName(name) ? name : "";
                                 if (!face.equals(activeFace)) {
@@ -644,8 +646,9 @@ final class RuntimeBridge {
     }
 
     void adaptiveSleep(boolean enabled) {
+        if (adaptiveSleep == enabled) return;
         adaptiveSleep = enabled;
-        if (!enabled) phoneLease.cancelMatch();
+        if (!enabled) endPhoneBatch();
     }
 
     void sleepOptionsChanged() {
@@ -694,7 +697,9 @@ final class RuntimeBridge {
         if (!value) {
             appSession = false;
         }
-        continuous=value; refreshBackground(); updatePower();
+        continuous=value;
+        if (value) endPhoneBatch();
+        refreshBackground(); updatePower();
     }); }
     void resourcesChanged() { onMain(() -> { if (hardware != null) hardware.budgetChanged(); renderPolicyChanged(); }); }
     void renderPolicyChanged() {
@@ -712,6 +717,7 @@ final class RuntimeBridge {
         boolean entering = value && !uiActive;
         uiActive = value;
         if (entering) {
+            endPhoneBatch();
             refreshAppSession();
         }
         if (value) {
@@ -724,26 +730,37 @@ final class RuntimeBridge {
         if (!value) updatePower();
         if (value && remote == null && !bound && !blocked) bind();
     }); }
-    PhoneLease.Reply phoneTraffic(Object relay, boolean incoming, Wire.Frame frame) {
-        boolean waking = !desiredActive;
-        PassiveDiagnostics.phoneFrame(incoming, frame, waking);
+
+    private void endPhoneBatch() {
+        phoneLease.cancelMatch();
+        WatchAlerts.recheckBatch();
+    }
+
+    boolean backgroundWatchface() {
+        return adaptiveSleep && ready && foregroundType == 1 && !uiActive && !continuous;
+    }
+
+    void recordPhoneFrame(boolean incoming, Wire.Frame frame) {
+        PassiveDiagnostics.phoneFrame(incoming, frame, !desiredActive);
+    }
+
+    PhoneLease.Reply grantPhoneTime(Object relay, boolean incoming, Wire.Frame frame) {
         PhoneLease.Reply reply = phoneLease.frame(SystemClock.elapsedRealtime(), relay, incoming, frame,
-                adaptiveSleep, ready, parked, waking && foregroundType == 1);
+                adaptiveSleep, ready, parked, backgroundWatchface());
         scheduleLeaseUpdate();
         return reply;
     }
 
+    void phoneBatchFallback() {
+        phoneLease.cancelMatch();
+    }
+
     void phoneReplyForwarded(PhoneLease.Reply reply) {
-        if (reply == null) return;
-        onMain(() -> {
-            // The ACK may beat the firmware's unpark callback. It already proves delivery.
-            long now = SystemClock.elapsedRealtime();
-            if (adaptiveSleep && ready && foregroundType == 1 && !uiActive && !continuous
-                    && phoneLease.forwarded(now, reply)) {
-                PassiveDiagnostics.shortenedAppMessage(now);
-                updatePower();
-            }
-        });
+        // Commit the real reply before sending the next queued PUSH. Power stays on main.
+        if (backgroundWatchface() && phoneLease.forwarded(SystemClock.elapsedRealtime(), reply)) {
+            PassiveDiagnostics.shortenedAppMessage(reply.followUp());
+            scheduleLeaseUpdate();
+        }
     }
 
     void phoneDisconnected() {

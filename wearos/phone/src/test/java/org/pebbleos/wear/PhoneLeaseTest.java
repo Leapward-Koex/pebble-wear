@@ -41,7 +41,7 @@ public final class PhoneLeaseTest {
             assertNotNull(match);
             assertEquals(start + 1500, lease.until());
             assertTrue(lease.forwarded(start + 150, match));
-            assertEquals(start + 650, lease.until());
+            assertEquals(start + 500, lease.until());
             assertFalse(lease.forwarded(start + 170, match));
         }
     }
@@ -51,7 +51,7 @@ public final class PhoneLeaseTest {
         var match = lease.frame(100, relay, false, ack(33), true, true, true, false);
         assertEquals(1600, lease.until());
         assertTrue(lease.forwarded(101, match));
-        assertEquals(601, lease.until());
+        assertEquals(451, lease.until());
     }
 
     @Test public void startupOptOutAndActiveUseKeepOrdinaryDeadlines() {
@@ -130,7 +130,7 @@ public final class PhoneLeaseTest {
         var current = reply(4100, ack(12));
         assertFalse(lease.forwarded(4101, stale));
         assertTrue(lease.forwarded(4102, current));
-        assertEquals(4602, lease.until());
+        assertEquals(4452, lease.until());
     }
 
     @Test public void retryAfterTimeoutCannotUseALateAckForTheOriginalPush() {
@@ -158,5 +158,37 @@ public final class PhoneLeaseTest {
         assertTrue(lease.forwarded(4150, reply(4100, ack(5))));
         lease.frame(4250, relay, true, blob, true, true, false, false);
         assertEquals(5150, lease.until());
+    }
+
+    @Test public void acknowledgedFollowUpsUseAShortTailAndRespectEarlierGrace() {
+        wake(0, push(1));
+        assertTrue(lease.forwarded(300, reply(290, ack(1))));
+        assertEquals(650, lease.until());
+        lease.frame(310, relay, true, push(2), true, true, false, true);
+        assertEquals(1210, lease.until());
+        var second = reply(320, ack(2));
+        assertTrue(second.followUp());
+        assertTrue(lease.forwarded(330, second));
+        assertEquals(650, lease.until());
+        lease.frame(600, relay, true, push(3), true, true, false, true);
+        var third = reply(640, ack(3));
+        assertTrue(third.followUp());
+        assertTrue(lease.forwarded(650, third));
+        assertEquals(850, lease.until());
+    }
+
+    @Test public void followUpsCannotReduceOtherWorkOrCrossRelayBoundaries() {
+        wake(0, push(1));
+        assertTrue(lease.forwarded(300, reply(290, ack(1))));
+        Object other = new Object();
+        lease.frame(350, other, true, push(2), true, true, false, true);
+        assertNull(lease.frame(380, other, false, ack(2), true, true, false, true));
+        assertEquals(1250, lease.until());
+        wake(2000, push(4));
+        assertTrue(lease.forwarded(2300, reply(2290, ack(4))));
+        lease.frame(2310, relay, true, new Frame(3, new byte[]{1}), true, true, false, true);
+        lease.frame(2320, relay, true, push(5), true, true, false, true);
+        assertNull(reply(2360, ack(5)));
+        assertEquals(3220, lease.until());
     }
 }

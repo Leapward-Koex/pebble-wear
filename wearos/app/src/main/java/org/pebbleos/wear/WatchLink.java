@@ -397,7 +397,8 @@ public final class WatchLink extends WearableListenerService {
             var output = socket.getOutputStream();
             int token = ThreadLocalRandom.current().nextInt(65536);
             Wire.Frame demo = PebbleNotifications.demo(token);
-            runtime.phoneTraffic(null, true, demo);
+            runtime.recordPhoneFrame(true, demo);
+            runtime.grantPhoneTime(null, true, demo);
             new Wire.Frame(3, new byte[]{1}).write(output);
             try {
                 if (!vibrate) runtime.mutedNotification();
@@ -434,11 +435,7 @@ public final class WatchLink extends WearableListenerService {
                 try (var alerts = new WatchAlerts(this, channel.getNodeId(), firmware, outgoing, io, close)) {
                     Future<?> send = io.submit(() -> {
                         try {
-                            SppStream.pump(socket.getInputStream(), frame -> {
-                                PhoneLease.Reply reply = runtime.phoneTraffic(alerts, false, frame);
-                                alerts.session.fromWatch(frame);
-                                runtime.phoneReplyForwarded(reply);
-                            });
+                            SppStream.pump(socket.getInputStream(), alerts::fromWatch);
                         } catch (IOException ignored) {
                         } finally {
                             client.close(channel);

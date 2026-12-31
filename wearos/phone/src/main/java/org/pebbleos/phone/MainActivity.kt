@@ -1707,7 +1707,7 @@ class MainActivity : FragmentActivity() {
             section("Experimental")
             val adaptive = options.getBoolean(WatchOptions.ADAPTIVE_SLEEP)
             add(body, toggle(this, "Sleep sooner after phone activity",
-                "Shortens the wait after messages. Turn off if sync becomes unreliable.", adaptive) {
+                "Groups background watchface updates and sleeps sooner after replies. Turn off if sync becomes unreliable.", adaptive) {
                 editSetting(WatchOptions.ADAPTIVE_SLEEP) {
                     putBoolean(WatchOptions.ADAPTIVE_SLEEP, !adaptive)
                 }

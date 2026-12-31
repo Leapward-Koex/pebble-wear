@@ -40,6 +40,24 @@ final class WatchAlerts implements AlertSession.Port, AutoCloseable {
     private final LinkedHashSet<String> sources = new LinkedHashSet<>();
     private long lastPulse = -3000;
     final AlertSession session = new AlertSession(this, SystemClock::elapsedRealtime);
+    private final RuntimeBridge runtime = RuntimeBridge.INSTANCE;
+    // Serialized with AlertSession's firmware writes. Never run socket IO on the main thread.
+    private volatile long batchDeadline;
+    private final Runnable batchTimeout = this::checkBatch;
+    private final AppMessageBatch batch = new AppMessageBatch(new AppMessageBatch.Port() {
+        @Override public void send(Wire.Frame frame, boolean tracked) throws IOException {
+            runtime.grantPhoneTime(tracked ? WatchAlerts.this : null, true, frame);
+            SppStream.write(frame, firmware);
+        }
+
+        @Override public void queued(boolean firstInBatch) {
+            PassiveDiagnostics.appMessageQueued(firstInBatch);
+        }
+
+        @Override public void acknowledged(PhoneLease.Reply reply) { runtime.phoneReplyForwarded(reply); }
+
+        @Override public void fallback() { runtime.phoneBatchFallback(); }
+    });
 
     WatchAlerts(Context context, String node, OutputStream firmware, OutputStream phone,
                 Executor executor, Runnable disconnect) {
@@ -57,6 +75,11 @@ final class WatchAlerts implements AlertSession.Port, AutoCloseable {
         foreground = visible;
         ambient = dimmed;
         if (entering) refresh();
+    }
+
+    static void recheckBatch() {
+        WatchAlerts link = active;
+        if (link != null && link.batchDeadline != 0) link.checkBatch();
     }
 
     static void refresh() {
@@ -114,10 +137,55 @@ final class WatchAlerts implements AlertSession.Port, AutoCloseable {
         }
     }
 
+    private boolean canBatch() {
+        return !foreground && runtime.backgroundWatchface();
+    }
+
     @Override public void firmware(Wire.Frame frame, boolean muted) throws IOException {
-        RuntimeBridge.INSTANCE.phoneTraffic(this, true, frame);
-        if (muted) RuntimeBridge.INSTANCE.mutedNotification();
-        SppStream.write(frame, firmware);
+        // Measure arrival gaps at the relay, even when delivery waits for an earlier reply.
+        runtime.recordPhoneFrame(true, frame);
+        if (muted) runtime.mutedNotification();
+        batch.incoming(SystemClock.elapsedRealtime(), frame, canBatch());
+        scheduleBatchTimeout();
+    }
+
+    void fromWatch(Wire.Frame frame) throws IOException {
+        if (active != this) return;
+        runtime.recordPhoneFrame(false, frame);
+        PhoneLease.Reply reply = runtime.grantPhoneTime(this, false, frame);
+        session.fromWatch(frame);
+        // The guest has consumed the previous PUSH and its real response is now on the wire.
+        if (PhoneLease.isAppMessage(frame)) {
+            synchronized (session) {
+                if (active != this) return;
+                batch.replied(SystemClock.elapsedRealtime(), frame, canBatch(), reply);
+                scheduleBatchTimeout();
+            }
+        }
+    }
+
+    private void scheduleBatchTimeout() {
+        long deadline = batch.deadline();
+        if (batchDeadline == deadline) return;
+        main.removeCallbacks(batchTimeout);
+        batchDeadline = deadline;
+        if (deadline != 0) main.postDelayed(batchTimeout, Math.max(0, deadline - SystemClock.elapsedRealtime()));
+    }
+
+    private void checkBatch() {
+        executor.execute(() -> {
+            synchronized (session) {
+                if (active != this) return;
+                main.removeCallbacks(batchTimeout);
+                batchDeadline = 0;
+                try {
+                    batch.expire(SystemClock.elapsedRealtime(), canBatch());
+                    scheduleBatchTimeout();
+                } catch (IOException disconnected) {
+                    disconnect.run();
+                }
+            }
+        });
     }
 
     @Override public void phone(Wire.Frame frame) throws IOException {
@@ -185,8 +253,11 @@ final class WatchAlerts implements AlertSession.Port, AutoCloseable {
     }
 
     @Override public void close() {
-        if (active == this) active = null;
-        session.close();
-        main.removeCallbacksAndMessages(null);
+        synchronized (session) {
+            if (active == this) active = null;
+            batch.close();
+            session.close();
+            main.removeCallbacksAndMessages(null);
+        }
     }
 }

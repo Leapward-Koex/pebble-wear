@@ -92,9 +92,16 @@ final class PassiveDiagnostics {
         }
     }
 
-    static synchronized void shortenedAppMessage(long now) {
+    static synchronized void appMessageQueued(boolean firstInBatch) {
+        long now = SystemClock.elapsedRealtime();
         PhoneWakeTrace trace = phoneTest.active(now);
-        if (trace != null) trace.shortenedAppMessage(now);
+        if (trace != null) trace.appMessageQueued(now, firstInBatch);
+    }
+
+    static synchronized void shortenedAppMessage(boolean followUp) {
+        long now = SystemClock.elapsedRealtime();
+        PhoneWakeTrace trace = phoneTest.active(now);
+        if (trace != null) trace.shortenedAppMessage(now, followUp);
     }
 
     enum LinkEvent { SETUP, CLOSE, INSTALL }

@@ -42,6 +42,7 @@ public final class PhoneWakeTraceTest {
                 + " · mean wake gap 10000 ms · 9–11 s wake gaps 59/59 · 9–11 s event gaps 59/119"));
         assertTrue(report, report.contains("Outgoing SPP 2001 (Ping) · Frames 60 · Wakes 0 · 9–11 s event gaps 59/59"));
         assertFalse(report, report.contains("Shortened waits"));
+        assertFalse(report, report.contains("AppMessage · Batches"));
     }
 
     @Test public void reportsOnlyActualShortenedWaitsAndAveragesByConfirmedWake() {
@@ -50,19 +51,21 @@ public final class PhoneWakeTraceTest {
         confirm(trace, 100);
         trace.frame(200, false, spp(48));
         assertTrue(trace.report().contains("AppMessage · Shortened waits 0"));
-        trace.shortenedAppMessage(200);
+        trace.shortenedAppMessage(200, false);
         trace.engine(300, true, true);
         trace.frame(1000, true, spp(48));
         confirm(trace, 1000);
         trace.frame(1050, true, spp(48));
         trace.frame(1100, false, spp(48));
+        trace.shortenedAppMessage(1100, true);
         trace.engine(1400, true, true);
         trace.channel(1600);
         confirm(trace, 1600);
         trace.engine(2500, true, true);
 
         String report = trace.report();
-        assertTrue(report, report.contains("AppMessage · Shortened waits 1\n"));
+        assertTrue(report, report.contains("AppMessage · Shortened waits 2 (1 after follow-ups)"));
+        assertTrue(report, report.contains("Batches 0 · Queued follow-ups 0"));
         assertTrue(report, report.contains("Running after phone wakes 1500 ms · mean 500 ms running per confirmed wake"));
         assertTrue(report, report.contains("Channel setup · Attempts 1 · Wakes 1 · 900 ms · mean 900 ms running per confirmed wake"));
         assertTrue(report, report.contains("Incoming SPP 48 (AppMessage) · Frames 3 · Wakes 2 · 600 ms"));
@@ -71,18 +74,38 @@ public final class PhoneWakeTraceTest {
                 "Outgoing SPP 48 (AppMessage) · Frames 2 · Wakes 0 · 9–11 s event gaps 0/1")));
     }
 
-    @Test public void clipsShortenedWaitsAndRunningMeansAtTheSameCutoff() {
+    @Test public void countsQueuedMessagesWithoutAddingWakes() {
+        var trace = parked();
+        int now = 0;
+        for (int pushes : new int[]{1, 2, 1, 4}) {
+            for (int i = 0; i < pushes; i++) {
+                trace.frame(++now, true, spp(48));
+                if (i > 0) trace.appMessageQueued(now, i == 1);
+            }
+        }
+        String report = trace.report();
+        assertTrue(report, report.contains("AppMessage · Shortened waits 0 (0 after follow-ups)"));
+        assertTrue(report, report.contains("AppMessage · Batches 2 · Queued follow-ups 4"));
+        assertTrue(report, report.contains("Incoming SPP 48 (AppMessage) · Frames 8 · Wakes 0"));
+    }
+
+    @Test public void clipsAppMessageCountersAndRunningMeansAtTheSameCutoff() {
         var trace = parked();
         long end = PhoneWakeTrace.WINDOW_MS;
+        trace.frame(end - 410, true, spp(48));
         trace.frame(end - 400, true, spp(48));
+        trace.appMessageQueued(end - 400, true);
         confirm(trace, end - 400);
-        trace.shortenedAppMessage(end - 1);
-        trace.shortenedAppMessage(end);
-        trace.shortenedAppMessage(end + 1);
+        trace.shortenedAppMessage(end - 1, true);
+        trace.shortenedAppMessage(end, true);
+        trace.appMessageQueued(end, true);
+        trace.shortenedAppMessage(end + 1, false);
+        trace.appMessageQueued(end + 1, false);
         String report = trace.report();
-        assertTrue(report, report.contains("AppMessage · Shortened waits 1\n"));
-        assertTrue(report, report.contains("Incoming SPP 48 (AppMessage) · Frames 1 · Wakes 1 · 400 ms"
-                + " · mean 400 ms running per confirmed wake"));
+        assertTrue(report, report.contains("AppMessage · Shortened waits 1 (1 after follow-ups)"));
+        assertTrue(report, report.contains("Batches 1 · Queued follow-ups 1"));
+        assertTrue(report, report.contains("Incoming SPP 48 (AppMessage) · Frames 2 · Wakes 1 · 400 ms"
+                + " · 9–11 s event gaps 0/1 · mean 400 ms running per confirmed wake"));
     }
 
     @Test public void keepsFirstTriggerAndAccountsForRunningTimeUntilParkOrEngineLoss() {

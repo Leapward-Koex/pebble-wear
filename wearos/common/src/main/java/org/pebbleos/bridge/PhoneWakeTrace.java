@@ -59,7 +59,8 @@ public final class PhoneWakeTrace {
 
     private final UsageTotals totals;
     private final long start;
-    private long time, poweredMs, incomingFrames, outgoingFrames, shortenedWaits;
+    private long time, poweredMs, incomingFrames, outgoingFrames;
+    private long shortenedWaits, shortenedAfterFollowUp, batches, queuedPushes;
     private boolean powered, parked, sawAppMessage;
     private final Source phone = new Source("Phone");
     private final Source open = new Source("Channel setup"), close = new Source("Channel close");
@@ -121,8 +122,16 @@ public final class PhoneWakeTrace {
         if (accept(now)) event(install);
     }
 
-    public void shortenedAppMessage(long now) {
-        if (accept(now)) shortenedWaits++;
+    public void appMessageQueued(long now, boolean firstInBatch) {
+        if (!accept(now)) return;
+        if (firstInBatch) batches++;
+        queuedPushes++;
+    }
+
+    public void shortenedAppMessage(long now, boolean followUp) {
+        if (!accept(now)) return;
+        shortenedWaits++;
+        if (followUp) shortenedAfterFollowUp++;
     }
 
     private void event(Source source) {
@@ -246,7 +255,12 @@ public final class PhoneWakeTrace {
         }
         out.append("\n\nRelay · Incoming frames ").append(incomingFrames)
                 .append(" · Outgoing frames ").append(outgoingFrames);
-        if (sawAppMessage) out.append("\nAppMessage · Shortened waits ").append(shortenedWaits);
+        if (sawAppMessage) {
+            out.append("\nAppMessage · Shortened waits ").append(shortenedWaits)
+                    .append(" (").append(shortenedAfterFollowUp).append(" after follow-ups)")
+                    .append("\nAppMessage · Batches ").append(batches)
+                    .append(" · Queued follow-ups ").append(queuedPushes);
+        }
         open.append(out, "Attempts");
         close.append(out, "Events");
         if (install.events > 0) install.append(out, "Requests");
