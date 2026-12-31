@@ -855,6 +855,7 @@ final class RuntimeBridge {
         if (value != desiredActive) {
             desiredActive = value;
             if (value) {
+                HostServices.resuming();
                 PassiveDiagnostics.resuming(uiActive, continuous, refreshToken != null);
             }
             if (!value) cancelPulse();
@@ -872,6 +873,7 @@ final class RuntimeBridge {
     boolean eventLeaseActive() {return wake!=null && wake.isHeld();}
     boolean nativeReady() { return ready; }
     boolean nativeIsParked() { return parked; }
+    boolean canDeferHistory() { return BuildConfig.FULL_EMULATION && ready && parked && !desiredActive; }
     void nativeSetActive(boolean value) { active(value); }
     void nativeHeartHistory(long[] history) {
         if (history == null || history.length > 86400 || history.length%2 != 0) return;

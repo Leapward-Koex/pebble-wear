@@ -73,7 +73,13 @@ final class HostServices {
     private static final int DAILY = 1, DAILY_AND_HEART = 2, ALL_HISTORY = 3;
     private static final long HISTORY_MILLIS = TimeUnit.DAYS.toMillis(HealthStore.DAYS);
     private final AtomicInteger pending = new AtomicInteger();
+    private final HeartHistoryRefresh heartHistory = new HeartHistoryRefresh();
     private long lastSnapshotMillis, phoneExpiryMillis, heartExpiryMillis;
+    static synchronized void resuming() {
+        if (instance != null && instance.heartHistory.resume()) {
+            instance.publish(DAILY_AND_HEART);
+        }
+    }
     static synchronized void passiveChanged(boolean heartReceived) {
         if (instance != null) {
             instance.publish(heartReceived ? DAILY_AND_HEART : DAILY);
@@ -99,7 +105,8 @@ final class HostServices {
                 bridge.nativeSleep(sleep);
                 bridge.nativeWorkouts(store.workoutSnapshot());
             }
-            if (refreshAll || scope == DAILY_AND_HEART || now >= heartExpiryMillis) {
+            if ((refreshAll || scope == DAILY_AND_HEART || now >= heartExpiryMillis)
+                    && heartHistory.readNow(refreshAll, bridge::canDeferHistory)) {
                 long[] heart = store.heartSnapshot();
                 bridge.nativeHeartHistory(heart);
                 heartExpiryMillis = heart.length == 0 ? Long.MAX_VALUE : (heart[0] + 1) * 1000 + HISTORY_MILLIS;
