@@ -6,7 +6,7 @@ import java.nio.*;
 import java.util.concurrent.*;
 
 /** One outstanding request; the reader separately delivers guest host events. */
-final class QemuRpc implements Closeable {
+final class QemuRpc implements Closeable, GuestHealth.Port {
     static final int MAGIC = 0x31485750, MAX_PACKET = 8192;
     static final int FRAME_READY = 31;
     private static final int ACK_TIMEOUT_SECONDS = 30;
@@ -64,7 +64,7 @@ final class QemuRpc implements Closeable {
             at += n;
         }
     }
-    synchronized boolean command(int kind, byte[] bytes) throws IOException {
+    @Override public synchronized boolean command(int kind, byte[] bytes) throws IOException {
         if (failure != null) throw failure;
         if (bytes.length > MAX_PACKET) throw new IOException("Oversize host packet");
         byte[] header = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
@@ -86,7 +86,7 @@ final class QemuRpc implements Closeable {
             return ack[1] != 0;
         } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IOException(e); }
     }
-    synchronized boolean upload(int target, byte[] bytes) throws IOException {
+    @Override public synchronized boolean upload(int target, byte[] bytes) throws IOException {
         if (bytes.length > 8 * 1024 * 1024) return false;
         if (!command(100, ints(target, bytes.length))) return false;
         try {

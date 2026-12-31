@@ -2800,10 +2800,10 @@ index 0000000..569449e
 +};
 diff --git a/soc/posix/include/posix_android.h b/soc/posix/include/posix_android.h
 new file mode 100644
-index 0000000..004e63e
+index 0000000..90a4cc2
 --- /dev/null
 +++ b/soc/posix/include/posix_android.h
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,104 @@
 +/* SPDX-License-Identifier: Apache-2.0 */
 +#pragma once
 +#include <stdbool.h>
@@ -2836,6 +2836,12 @@ index 0000000..004e63e
 +bool android_host_health_available(void);
 +void android_host_set_snapshot(AndroidBattery battery, const int64_t *values,
 +                               const int64_t *timestamps, int utc_offset, bool clock24);
++typedef struct __attribute__((packed)) {
++  uint32_t index;
++  int64_t value, timestamp;
++} AndroidHealthChange;
++bool android_host_update_snapshot(AndroidBattery battery, int utc_offset, bool clock24,
++                                  const AndroidHealthChange *entries, unsigned count);
 +int android_host_utc_offset(void);
 +bool android_host_clock24(void);
 +void android_host_set_ready(void);
@@ -2892,7 +2898,11 @@ index 0000000..004e63e
 +typedef struct {
 +  int64_t start_ms, end_ms, steps;
 +} AndroidStepInterval;
-+void android_host_set_steps(const AndroidStepInterval *rows, unsigned count);
++bool android_host_set_steps(const AndroidStepInterval *rows, unsigned count);
++bool android_host_update_heart(unsigned previous, unsigned drop, unsigned keep,
++                              const AndroidHeartMinute *tail, unsigned added);
++bool android_host_update_steps(unsigned previous, unsigned drop, unsigned keep,
++                              const AndroidStepInterval *tail, unsigned added);
 +bool android_host_step_sum(int64_t start, int64_t end, int32_t *value);
 +bool sys_android_step_sum(int64_t start, int64_t end, int32_t *value);
 +
@@ -2900,10 +2910,10 @@ index 0000000..004e63e
 +int android_host_frame_token(void);
 diff --git a/soc/qemu/wear_host.c b/soc/qemu/wear_host.c
 new file mode 100644
-index 0000000..16c499d
+index 0000000..f9046c5
 --- /dev/null
 +++ b/soc/qemu/wear_host.c
-@@ -0,0 +1,293 @@
+@@ -0,0 +1,320 @@
 +/* SPDX-License-Identifier: Apache-2.0 */
 +#include <stdatomic.h>
 +#include <string.h>
@@ -3020,7 +3030,7 @@ index 0000000..16c499d
 +      if (s_upload_size % sizeof(AndroidStepInterval) ||
 +          s_upload_size / sizeof(AndroidStepInterval) > 43200)
 +        return false;
-+      android_host_set_steps((void *)s_upload, s_upload_size / sizeof(AndroidStepInterval));
++      accepted = android_host_set_steps((void *)s_upload, s_upload_size / sizeof(AndroidStepInterval));
 +      break;
 +    default:
 +      return false;
@@ -3036,8 +3046,9 @@ index 0000000..16c499d
 +        return false;
 +      android_host_set_capabilities(prv_u32(p));
 +      return true;
-+    case 2: {
-+      if (n != 4832 || prv_u32(p) > 100)
++    case 2:
++    case 17: {
++      if (n < 32 || prv_u32(p) > 100)
 +        return false;
 +      AndroidBattery b = {
 +        .percent = prv_u32(p),
@@ -3046,6 +3057,17 @@ index 0000000..16c499d
 +        .voltage_mv = prv_u32(p + 12),
 +        .temperature_mc = prv_u32(p + 16)
 +      };
++      if (kind == 17) {
++        unsigned count = prv_u32(p + 28);
++        if (count > ANDROID_HEALTH_DAYS * ANDROID_HEALTH_METRICS ||
++            n != 32 + count * sizeof(AndroidHealthChange) ||
++            prv_u32(p + 4) > 1 || prv_u32(p + 8) > 1 || prv_u32(p + 24) > 1)
++          return false;
++        return android_host_update_snapshot(b, prv_u32(p + 20), prv_u32(p + 24) != 0,
++                                            (const AndroidHealthChange *)(p + 32), count);
++      }
++      if (n != 4832)
++        return false;
 +      android_host_set_snapshot(b, (const int64_t *)(p + 32), (const int64_t *)(p + 2432),
 +                                prv_u32(p + 20), prv_u32(p + 24) != 0);
 +      return true;
@@ -3132,6 +3154,21 @@ index 0000000..16c499d
 +      else
 +        watchface_launch_default(nullptr);
 +      return true;
++    case 18:
++    case 19: {
++      if (n < 16)
++        return false;
++      unsigned previous = prv_u32(p), drop = prv_u32(p + 4), keep = prv_u32(p + 8);
++      unsigned added = prv_u32(p + 12);
++      if (!keep || previous > 43200 || drop > previous || keep > previous - drop ||
++          added > 43200 - keep)
++        return false;
++      if (kind == 18)
++        return n == 16 + added * sizeof(AndroidHeartMinute) &&
++               android_host_update_heart(previous, drop, keep, (const void *)(p + 16), added);
++      return n == 16 + added * sizeof(AndroidStepInterval) &&
++             android_host_update_steps(previous, drop, keep, (const void *)(p + 16), added);
++    }
 +    case 100:
 +      if (n != 8 || prv_u32(p) < 1 || prv_u32(p) > 3 || prv_u32(p + 4) > MAX_UPLOAD)
 +        return false;
@@ -4070,10 +4107,10 @@ index 0000000..4be6a26
 +}
 diff --git a/soc/posix/android/host_data.c b/soc/posix/android/host_data.c
 new file mode 100644
-index 0000000..4d394dd
+index 0000000..657cbc6
 --- /dev/null
 +++ b/soc/posix/android/host_data.c
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,179 @@
 +/* SPDX-License-Identifier: Apache-2.0 */
 +#include "power.h"
 +
@@ -4100,30 +4137,61 @@ index 0000000..4d394dd
 +static atomic_uint s_changes;
 +static atomic_bool s_ready;
 +
-+void android_host_set_snapshot(AndroidBattery battery, const int64_t *values,
-+                               const int64_t *timestamps, int utc_offset, bool clock24) {
-+  host_lock(&s_lock);
++static uint32_t prv_update_metadata(AndroidBattery battery, int utc_offset, bool clock24) {
 +  uint32_t changes = 0;
 +  if (!s_received || s_battery.percent != battery.percent ||
 +      s_battery.charging != battery.charging || s_battery.plugged != battery.plugged ||
 +      s_battery.voltage_mv != battery.voltage_mv ||
 +      s_battery.temperature_mc != battery.temperature_mc)
 +    changes |= 1;
-+  if (!s_received || memcmp(s_values, values, sizeof(s_values)) ||
-+      memcmp(s_times, timestamps, sizeof(s_times)))
-+    changes |= 2;
 +  if (!s_received || s_utc_offset != utc_offset || s_clock24 != clock24)
 +    changes |= 4;
 +  s_battery = battery;
-+  memcpy(s_values, values, sizeof(s_values));
-+  memcpy(s_times, timestamps, sizeof(s_times));
 +  s_utc_offset = utc_offset;
 +  s_clock24 = clock24;
++  return changes;
++}
++
++void android_host_set_snapshot(AndroidBattery battery, const int64_t *values,
++                               const int64_t *timestamps, int utc_offset, bool clock24) {
++  host_lock(&s_lock);
++  uint32_t changes = prv_update_metadata(battery, utc_offset, clock24);
++  if (!s_received || memcmp(s_values, values, sizeof(s_values)) ||
++      memcmp(s_times, timestamps, sizeof(s_times))) {
++    changes |= 2;
++    memcpy(s_values, values, sizeof(s_values));
++    memcpy(s_times, timestamps, sizeof(s_times));
++  }
 +  s_received = true;
 +  host_unlock(&s_lock);
-+  atomic_fetch_or(&s_changes, changes);
-+  if (!android_power_is_parked())
-+    posix_host_wake();
++  android_host_signal(changes);
++}
++
++bool android_host_update_snapshot(AndroidBattery battery, int utc_offset, bool clock24,
++                                  const AndroidHealthChange *entries, unsigned count) {
++  // Check the entire packet before publishing even the battery and clock fields.
++  for (unsigned i = 0; i < count; ++i) {
++    if (entries[i].index >= ANDROID_HEALTH_DAYS * ANDROID_HEALTH_METRICS ||
++        (i && entries[i].index <= entries[i - 1].index))
++      return false;
++  }
++  host_lock(&s_lock);
++  if (!s_received) {
++    host_unlock(&s_lock);
++    return false;
++  }
++  uint32_t changes = prv_update_metadata(battery, utc_offset, clock24);
++  for (unsigned i = 0; i < count; ++i) {
++    unsigned index = entries[i].index;
++    if (s_values[index] != entries[i].value || s_times[index] != entries[i].timestamp) {
++      s_values[index] = entries[i].value;
++      s_times[index] = entries[i].timestamp;
++      changes |= 2;
++    }
++  }
++  host_unlock(&s_lock);
++  android_host_signal(changes);
++  return true;
 +}
 +
 +AndroidBattery android_host_battery(void) {
@@ -4224,10 +4292,10 @@ index 0000000..4d394dd
 +}
 diff --git a/soc/posix/android/host_io.c b/soc/posix/android/host_io.c
 new file mode 100644
-index 0000000..b6745c6
+index 0000000..8ea5f20
 --- /dev/null
 +++ b/soc/posix/android/host_io.c
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,362 @@
 +/* SPDX-License-Identifier: Apache-2.0 */
 +#include "host_lock.h"
 +#include "power.h"
@@ -4402,19 +4470,53 @@ index 0000000..b6745c6
 +
 +static AndroidHeartMinute s_heart[43200];
 +static unsigned s_heart_count;
++static bool prv_valid_minute(AndroidHeartMinute row, int64_t after, int64_t latest) {
++  return row.utc > after && row.utc % 60 == 0 && row.utc <= latest &&
++         row.bpm > 0 && row.bpm <= 255;
++}
 +void android_host_set_heart_history(const AndroidHeartMinute *history, unsigned count) {
 +  if (count > 43200)
 +    return;
 +  host_lock(&s_lock);
 +  s_heart_count = 0;
++  int64_t latest = host_now() + 60;
 +  for (unsigned i = 0; i < count; i++) {
-+    if (history[i].utc > 0 && history[i].utc % 60 == 0 && history[i].utc <= host_now() + 60 &&
-+        history[i].bpm > 0 && history[i].bpm <= 255 &&
-+        (!s_heart_count || history[i].utc > s_heart[s_heart_count - 1].utc))
++    int64_t after = s_heart_count ? s_heart[s_heart_count - 1].utc : 0;
++    if (prv_valid_minute(history[i], after, latest))
 +      s_heart[s_heart_count++] = history[i];
 +  }
 +  host_unlock(&s_lock);
 +  android_host_signal(2);
++}
++bool android_host_update_heart(unsigned previous, unsigned drop, unsigned keep,
++                               const AndroidHeartMinute *tail, unsigned added) {
++  host_lock(&s_lock);
++  if (previous != s_heart_count || !keep || drop > previous || keep > previous - drop ||
++      added > 43200 - keep) {
++    host_unlock(&s_lock);
++    return false;
++  }
++  int64_t latest = host_now() + 60;
++  int64_t after = s_heart[drop + keep - 1].utc;
++  if (after > latest) {
++    host_unlock(&s_lock);
++    return false;
++  }
++  for (unsigned i = 0; i < added; i++) {
++    if (!prv_valid_minute(tail[i], after, latest)) {
++      host_unlock(&s_lock);
++      return false;
++    }
++    after = tail[i].utc;
++  }
++  if (drop)
++    memmove(s_heart, s_heart + drop, keep * sizeof(*s_heart));
++  if (added)
++    memcpy(s_heart + keep, tail, added * sizeof(*tail));
++  s_heart_count = keep + added;
++  host_unlock(&s_lock);
++  android_host_signal(2);
++  return true;
 +}
 +bool android_host_heart_range(int64_t *start, unsigned *count, uint8_t *bpm) {
 +  host_lock(&s_lock);
@@ -4484,25 +4586,47 @@ index 0000000..b6745c6
 +
 +static AndroidStepInterval *s_steps;
 +static unsigned s_step_count;
-+void android_host_set_steps(const AndroidStepInterval *rows, unsigned count) {
-+  if (count > 43200 || (count && !rows))
-+    return;
-+  for (unsigned i = 0; i < count; i++)
-+    if (rows[i].start_ms < 0 || rows[i].end_ms <= rows[i].start_ms || rows[i].steps < 0 ||
-+        rows[i].steps > INT32_MAX || (i && rows[i].start_ms < rows[i - 1].end_ms))
-+      return;
-+  AndroidStepInterval *copy = count ? host_alloc(count * sizeof(*copy)) : NULL;
-+  if (count && !copy)
-+    return;
-+  if (count)
-+    memcpy(copy, rows, count * sizeof(*copy));
++bool android_host_update_steps(unsigned previous, unsigned drop, unsigned keep,
++                               const AndroidStepInterval *tail, unsigned added) {
++  if (keep > 43200 || added > 43200 - keep || (added && !tail))
++    return false;
++  for (unsigned i = 0; i < added; i++) {
++    if (tail[i].start_ms < 0 || tail[i].end_ms <= tail[i].start_ms || tail[i].steps < 0 ||
++        tail[i].steps > INT32_MAX || (i && tail[i].start_ms < tail[i - 1].end_ms))
++      return false;
++  }
 +  host_lock(&s_lock);
-+  AndroidStepInterval *previous = s_steps;
-+  s_steps = copy;
++  if (keep && (previous != s_step_count || drop > previous || keep > previous - drop ||
++               (added && tail[0].start_ms < s_steps[drop + keep - 1].end_ms))) {
++    host_unlock(&s_lock);
++    return false;
++  }
++  unsigned count = keep + added;
++  AndroidStepInterval *next = s_steps;
++  if (count > s_step_count) {
++    next = host_alloc(count * sizeof(*next));
++    if (!next) {
++      host_unlock(&s_lock);
++      return false;
++    }
++  } else if (!count) {
++    next = NULL;
++  }
++  if (keep && (next != s_steps || drop))
++    memmove(next, s_steps + drop, keep * sizeof(*next));
++  if (added)
++    memcpy(next + keep, tail, added * sizeof(*next));
++  AndroidStepInterval *old = s_steps;
++  s_steps = next;
 +  s_step_count = count;
 +  host_unlock(&s_lock);
-+  host_free(previous);
++  if (old != next)
++    host_free(old);
 +  android_host_signal(2);
++  return true;
++}
++bool android_host_set_steps(const AndroidStepInterval *rows, unsigned count) {
++  return android_host_update_steps(0, 0, 0, rows, count);
 +}
 +bool android_host_step_sum(int64_t start, int64_t end, int32_t *value) {
 +  if (!value || start < 0 || end <= start || end > INT64_MAX / 1000)
@@ -5258,10 +5382,10 @@ index 0000000..e186672
 +}
 diff --git a/tests/wearos/host_data_test.c b/tests/wearos/host_data_test.c
 new file mode 100644
-index 0000000..bd331cf
+index 0000000..5c59df1
 --- /dev/null
 +++ b/tests/wearos/host_data_test.c
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,82 @@
 +/* SPDX-License-Identifier: Apache-2.0 */
 +#include <assert.h>
 +#include <time.h>
@@ -5296,6 +5420,7 @@ index 0000000..bd331cf
 +  int32_t result;
 +  assert(!android_host_health(ANDROID_STEPS, 0, &result));
 +  parked = true;
++  assert(!android_host_update_snapshot(battery, 0, false, NULL, 0));
 +  values[ANDROID_STEPS] = 1234;
 +  values[ANDROID_HEART_RATE] = 72;
 +  times[ANDROID_HEART_RATE] = time(NULL) - 901;
@@ -5322,14 +5447,33 @@ index 0000000..bd331cf
 +  assert(android_host_health(ANDROID_HEART_RATE, 0, &result) && result == 72);
 +  hook->poll();
 +  assert(flags == 2);
++  battery.voltage_mv = 3999;
++  assert(android_host_update_snapshot(battery, 19800, true, NULL, 0));
++  hook->poll();
++  assert(flags == 1 && android_host_battery().voltage_mv == 3999);
++  assert(android_host_health(ANDROID_STEPS, 0, &result) && result == 1234);
++
++  AndroidHealthChange bad[] = {{ANDROID_STEPS, 0, 1}, {300, 1, 2}};
++  assert(!android_host_update_snapshot(battery, 0, false, bad, 2));
++  assert(android_host_health(ANDROID_STEPS, 0, &result) && result == 1234);
++  assert(android_host_utc_offset() == 19800 && android_host_clock24());
++  AndroidHealthChange changes[] = {{ANDROID_STEPS, -1, 0}, {ANDROID_HEART_RATE, 72, 1}};
++  assert(android_host_update_snapshot(battery, 0, false, changes, 2));
++  hook->poll();
++  assert(flags == 6 && !android_host_clock24());
++  assert(!android_host_health(ANDROID_STEPS, 0, &result));
++  assert(!android_host_health(ANDROID_HEART_RATE, 0, &result));
++  changes[1].timestamp = time(NULL);
++  assert(android_host_update_snapshot(battery, 0, false, &changes[1], 1));
++  assert(android_host_health(ANDROID_HEART_RATE, 0, &result) && result == 72);
 +  return 0;
 +}
 diff --git a/tests/wearos/host_io_test.c b/tests/wearos/host_io_test.c
 new file mode 100644
-index 0000000..dad5815
+index 0000000..d55d8bc
 --- /dev/null
 +++ b/tests/wearos/host_io_test.c
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,97 @@
 +/* SPDX-License-Identifier: Apache-2.0 */
 +#include <assert.h>
 +#include <time.h>
@@ -5352,6 +5496,15 @@ index 0000000..dad5815
 +  assert(android_host_step_sum(120, 180, &steps) && steps == 0);
 +  assert(!android_host_step_sum(90, 180, &steps));
 +  assert(!android_host_step_sum(60, 300, &steps));
++  AndroidStepInterval corrected[] = {{180000, 240000, 7}, {240000, 300000, 5}};
++  assert(!android_host_update_steps(3, 0, 3, corrected, 2));
++  assert(!android_host_update_steps(2, 0, 2, corrected, 2));
++  assert(android_host_step_sum(60, 180, &steps) && steps == 8);
++  assert(android_host_update_steps(3, 0, 2, corrected, 2));
++  assert(android_host_step_sum(60, 300, &steps) && steps == 20);
++  assert(android_host_update_steps(4, 1, 3, NULL, 0));
++  assert(!android_host_step_sum(60, 300, &steps));
++  assert(android_host_step_sum(120, 300, &steps) && steps == 12);
 +  android_host_set_steps(NULL, 0);
 +  assert(!android_host_step_sum(60, 180, &steps));
 +
@@ -5401,6 +5554,13 @@ index 0000000..dad5815
 +  start = base + 180;
 +  records = 3;
 +  assert(android_host_heart_range(&start, &records, bpm) && records == 0);
++  AndroidHeartMinute tail[] = {{base + 180, 81}};
++  assert(!android_host_update_heart(2, 0, 2, history, 1));
++  assert(android_host_update_heart(2, 1, 1, tail, 1));
++  start = base;
++  records = 3;
++  assert(android_host_heart_range(&start, &records, bpm));
++  assert(start == base + 120 && records == 2 && bpm[0] == 90 && bpm[1] == 81);
 +  AndroidSleep sleeps[] = {{base - 3600, base}};
 +  bool known;
 +  android_host_set_sleep(sleeps, 1, true);

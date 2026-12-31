@@ -59,11 +59,11 @@ the current state and reimport the exported file as **Imported backup**.
 Select the backup you want under **On this phone**, choose **Restore to**
 followed by your watch name, then verify the file and watch before tapping **Replace and restart**.
 This replaces the current flash and settings, then restarts Pebble. A restore
-requires a working emulator and compatible Pebble firmware. The step-count
-update accepts backups made with the Preview 43 firmware when the flash
-template is unchanged. Restoring a backup keeps the firmware update. Keep the
-devices together until completion. If the connection drops during final
-confirmation, check the watch before retrying.
+requires a working emulator and compatible Pebble firmware. The battery and
+health sync update accepts backups made with the firmware used in Preview 43
+or Preview 55 when the flash template matches. Restoring a backup keeps the
+installed firmware. Keep the devices together until completion. If the
+connection drops during final confirmation, check the watch before retrying.
 
 ## Packaging
 

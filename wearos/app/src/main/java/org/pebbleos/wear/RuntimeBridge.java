@@ -7,6 +7,7 @@ import android.os.*;
 import android.widget.Toast;
 import java.io.*;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.concurrent.*;
 import org.pebbleos.bridge.DiagnosticWire;
 import org.pebbleos.bridge.Wire;
@@ -315,7 +316,8 @@ final class RuntimeBridge {
                     if (hardware != null) hardware.active(uiActive);
                     if (!uiActive) bootUntil=SystemClock.elapsedRealtime()+12000;
                     remote.capabilities(capabilities);
-                    if (battery != null) remote.snapshot(battery,values,timestamps,offset,clock24);
+                    // Each firmware process needs a full baseline before battery-only updates.
+                    if (values != null) remote.snapshot(battery,values,timestamps,offset,clock24);
                     synchronized (historyLock) { sendHeartHistory(heartHistory); sendHistory(stepHistory,true); }
                     remote.sleep(sleep);
                     remote.workouts(workouts);
@@ -920,17 +922,43 @@ final class RuntimeBridge {
         return 0;
     }
     void nativeWorkouts(long[] spans) { onMain(() -> { if(java.util.Arrays.equals(workouts,spans))return; workouts=spans==null ? null:spans.clone(); command(s->s.workouts(workouts)); }); }
-    void hostHealthSnapshot(long[] v,long[] t,int zone,boolean style) {
-        onMain(()->nativeSnapshot(HostServices.batterySnapshot(),v,t,zone,style));
+    void hostHealthSnapshot(long[] v, long[] t, int zone, boolean style) {
+        nativeSnapshot(null, v, t, zone, style);
     }
-    void batteryChanged(int[] b) { onMain(()-> {
-        PassiveDiagnostics.battery(b);
-        if(java.util.Arrays.equals(battery,b))return;
-        battery=b.clone();if(values!=null)command(s->s.snapshot(battery,values,timestamps,offset,clock24));
-    }); }
+    void batteryChanged(int[] b) {
+        if (b == null || b.length != 5) return;
+        int[] next = b.clone();
+        onMain(() -> {
+            PassiveDiagnostics.battery(next);
+            updateBattery(next);
+        });
+    }
+    private void updateBattery(int[] next) {
+        if (Arrays.equals(battery, next)) return;
+        battery = next;
+        if (values != null) command(service -> service.battery(next));
+    }
     void nativeSnapshot(int[] b, long[] v, long[] t, int zone, boolean style) {
-        onMain(() -> { if(java.util.Arrays.equals(battery,b)&&java.util.Arrays.equals(values,v)&&java.util.Arrays.equals(timestamps,t)&&offset==zone&&clock24==style)return; battery = b.clone(); values = v.clone(); timestamps = t.clone(); offset = zone; clock24 = style;
-            command(s -> s.snapshot(battery,values,timestamps,offset,clock24)); });
+        int count = HealthStore.DAYS * HealthStore.METRICS;
+        if ((b != null && b.length != 5) || v == null || v.length != count
+                || t == null || t.length != count) return;
+        int[] supplied = b == null ? null : b.clone();
+        long[] nextValues = v.clone(), nextTimes = t.clone();
+        onMain(() -> {
+            // A battery broadcast can arrive while the health worker is posting to main.
+            int[] next = supplied == null ? HostServices.batterySnapshot() : supplied;
+            if (offset == zone && clock24 == style && Arrays.equals(values, nextValues)
+                    && Arrays.equals(timestamps, nextTimes)) {
+                updateBattery(next);
+                return;
+            }
+            battery = next;
+            values = nextValues;
+            timestamps = nextTimes;
+            offset = zone;
+            clock24 = style;
+            command(service -> service.snapshot(battery, values, timestamps, offset, clock24));
+        });
     }
     long nativeCopyFrame(Bitmap destination) { return copyFrame(destination,-1); }
     long frameGeneration() {

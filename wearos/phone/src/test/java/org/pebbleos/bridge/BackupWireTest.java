@@ -15,6 +15,7 @@ public class BackupWireTest {
     private static final String KERNEL = "a".repeat(64);
     private static final String TEMPLATE = "b".repeat(64);
     private static final String OLD_KERNEL = "de8da1ea2a157f3a5da98852b5f1bf59d2c38fd11bd2be774201dccd33319171";
+    private static final String PREVIEW_55_KERNEL = "cb373410e501feaa73780f6796bfab5fce044072243e8ad3732c37bc00d56938";
     private static final String OLD_FLASH = "1ec7f60be669323db5e0a69ca19183116a85cb5fd5ecbb47deb8e29451a1ffc8";
     private static final Map<String, Object> SETTINGS = Map.of(
             WatchOptions.TOUCH_ONLY, true, WatchOptions.AOD_DATE, false, AmbientStyle.KEY, AmbientStyle.DEFAULT,
@@ -170,14 +171,20 @@ public class BackupWireTest {
         }
     }
 
-    @Test public void preview43RestoreRequiresExplicitOptInAndIntactBackup() throws Exception {
+    @Test public void previewRestoreRequiresExplicitOptInForEachKernelAndIntactBackup() throws Exception {
+        checkPreviewRestore(OLD_KERNEL, PREVIEW_55_KERNEL);
+        checkPreviewRestore(PREVIEW_55_KERNEL, OLD_KERNEL);
+    }
+
+    private void checkPreviewRestore(String kernel, String otherKernel) throws Exception {
         File archive = directory.newFile(), staging = directory.newFile(), flash = image();
-        BackupArchive.write(archive, flash, OLD_KERNEL, OLD_FLASH, BackupSettings.encode(SETTINGS));
+        BackupArchive.write(archive, flash, kernel, OLD_FLASH, BackupSettings.encode(SETTINGS));
         assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH));
-        assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH, KERNEL));
-        assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, TEMPLATE, OLD_KERNEL));
+        assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH, otherKernel));
+        assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, TEMPLATE, kernel));
+        assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, "invalid", OLD_FLASH, kernel));
         assertEquals(0, staging.length());
-        byte[] settings = BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH, OLD_KERNEL);
+        byte[] settings = BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH, OLD_KERNEL, PREVIEW_55_KERNEL);
         assertEquals(SETTINGS, BackupSettings.decode(settings));
         assertEquals(UpdateWire.sha256(flash), UpdateWire.sha256(staging));
         try (var data = new RandomAccessFile(archive, "rw")) {
@@ -185,7 +192,7 @@ public class BackupWireTest {
             data.seek(0);
             data.write(first ^ 1);
         }
-        assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH, OLD_KERNEL));
+        assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH, kernel));
     }
 
     @Test public void migrationCannotAcceptOtherKernelsOrFlashTemplates() throws Exception {
@@ -193,9 +200,11 @@ public class BackupWireTest {
         String unknown = "c".repeat(64);
         BackupArchive.write(archive, flash, unknown, OLD_FLASH, BackupSettings.encode(SETTINGS));
         assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH, OLD_KERNEL));
-        assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH, unknown));
-        BackupArchive.write(archive, flash, OLD_KERNEL, TEMPLATE, BackupSettings.encode(SETTINGS));
-        assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, TEMPLATE, OLD_KERNEL));
+        assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH, OLD_KERNEL, unknown));
+        for (String kernel : List.of(OLD_KERNEL, PREVIEW_55_KERNEL)) {
+            BackupArchive.write(archive, flash, kernel, TEMPLATE, BackupSettings.encode(SETTINGS));
+            assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, TEMPLATE, kernel));
+        }
         assertEquals(0, staging.length());
     }
 

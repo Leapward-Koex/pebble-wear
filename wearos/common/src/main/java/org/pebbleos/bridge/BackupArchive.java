@@ -5,6 +5,7 @@ import java.security.DigestInputStream;
 import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
 import java.util.zip.Inflater;
@@ -17,7 +18,8 @@ public final class BackupArchive {
     private static final int MAGIC = 0x50424642;
     private static final int BUFFER_BYTES = 64 * 1024;
     private static final String PREVIEW_43_KERNEL = "de8da1ea2a157f3a5da98852b5f1bf59d2c38fd11bd2be774201dccd33319171";
-    private static final String PREVIEW_43_FLASH = "1ec7f60be669323db5e0a69ca19183116a85cb5fd5ecbb47deb8e29451a1ffc8";
+    private static final String PREVIEW_55_KERNEL = "cb373410e501feaa73780f6796bfab5fce044072243e8ad3732c37bc00d56938";
+    private static final String PREVIEW_FLASH = "1ec7f60be669323db5e0a69ca19183116a85cb5fd5ecbb47deb8e29451a1ffc8";
 
     private BackupArchive() {}
 
@@ -50,14 +52,9 @@ public final class BackupArchive {
         }
     }
 
-    public static byte[] extract(File archive, File staging, String kernelHash, String flashHash)
-            throws IOException {
-        return extract(archive, staging, kernelHash, flashHash, null);
-    }
-
     /** An optional migration must be enabled by the installed guest's manifest. */
     public static byte[] extract(File archive, File staging, String kernelHash, String flashHash,
-                                 String compatibleBackupKernel) throws IOException {
+                                 String... compatibleBackupKernels) throws IOException {
         if (archive.length() < 32 || archive.length() > BackupWire.MAX_BYTES) {
             throw new IOException("Invalid backup size.");
         }
@@ -72,8 +69,9 @@ public final class BackupArchive {
             String kernel = header.readUTF();
             String template = header.readUTF();
             boolean kernelMatches = kernel.equals(kernelHash)
-                    || (PREVIEW_43_KERNEL.equals(compatibleBackupKernel) && PREVIEW_43_KERNEL.equals(kernel)
-                        && PREVIEW_43_FLASH.equals(template) && validHash(kernelHash));
+                    || ((PREVIEW_43_KERNEL.equals(kernel) || PREVIEW_55_KERNEL.equals(kernel))
+                        && PREVIEW_FLASH.equals(template) && validHash(kernelHash)
+                        && compatibleBackupKernels != null && Arrays.asList(compatibleBackupKernels).contains(kernel));
             if (!validHash(kernel) || !validHash(template)
                     || (staging != null && (!template.equals(flashHash) || !kernelMatches))) {
                 throw new IOException("Backup requires a different Pebble firmware.");

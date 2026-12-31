@@ -61,6 +61,24 @@ XS FFI allocations live in app-accessible RAM so direct 32-bit handles remain
 valid under the guest MPU. The host's 256-binding cap and per-callback computation
 limit are retained. App protection is not disabled to make FFI work.
 
+### Battery and health transfers
+
+The watch sends a complete 4,832-byte snapshot at startup. Later battery
+changes send only five integers to the firmware service. On resume, the
+service compares the latest combined state with the last snapshot PebbleOS
+acknowledged. Unchanged state needs no transfer. Command 17 carries a 32-byte
+battery and clock header plus 20 bytes per changed health reading, including
+its index, value and timestamp. This includes changes to freshness alone and
+cleared readings. A large change or a rejected update uses the complete
+snapshot on command 2.
+
+For ordered heart-rate and step histories, commands 18 and 19 retain matching
+rows, drop expired rows and replace only the remaining records. Each packet
+includes the previous row count, the number to drop and keep, and the number
+of new rows. The guest checks the ranges and records before applying them.
+A missing baseline, a large replacement or a rejected update uses the regular
+full upload. Each new emulator process starts with empty transfer state.
+
 ## Timers
 
 Version 0.9 prioritizes running-app compatibility: user-opened sessions continue

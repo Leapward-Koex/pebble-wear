@@ -13,7 +13,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PREVIEW_43_KERNEL = "de8da1ea2a157f3a5da98852b5f1bf59d2c38fd11bd2be774201dccd33319171"
-PREVIEW_43_FLASH = "1ec7f60be669323db5e0a69ca19183116a85cb5fd5ecbb47deb8e29451a1ffc8"
+PREVIEW_55_KERNEL = "cb373410e501feaa73780f6796bfab5fce044072243e8ad3732c37bc00d56938"
+PREVIEW_FLASH = "1ec7f60be669323db5e0a69ca19183116a85cb5fd5ecbb47deb8e29451a1ffc8"
+# Only reviewed patches can opt into restoring older flash images.
+BACKUP_KERNELS_BY_PATCH = {
+    "705b06c039055b571391a1c5262b49298040ac055a4860fcc10aff902b119c3f": [PREVIEW_43_KERNEL],
+    "a5d818c85cb97ac43eb5046f1f84d86a4ca8e5838df6149c4cc5e34feefb1c9d": [PREVIEW_43_KERNEL, PREVIEW_55_KERNEL],
+}
 
 
 def main():
@@ -84,10 +90,9 @@ def main():
     shutil.copy2(keymap, output / "keymaps/en-us")
     files = ["pebbleos.elf", "flash.bin", "keymaps/en-us"]
     hashes = {name: hashlib.sha256((output / name).read_bytes()).hexdigest() for name in files}
-    # Only this reviewed firmware revision can restore pre-update Preview 43 backups.
     hashes["patchSha256"] = patch_hash
-    if patch_hash == "705b06c039055b571391a1c5262b49298040ac055a4860fcc10aff902b119c3f" and hashes["flash.bin"] == PREVIEW_43_FLASH:
-        hashes["compatibleBackupKernel"] = PREVIEW_43_KERNEL
+    if patch_hash in BACKUP_KERNELS_BY_PATCH and hashes["flash.bin"] == PREVIEW_FLASH:
+        hashes["compatibleBackupKernels"] = BACKUP_KERNELS_BY_PATCH[patch_hash]
     (output / "sha256.json").write_text(json.dumps(hashes, indent=2) + "\n")
     print(f"Packaged PebbleOS guest in {output}")
 
