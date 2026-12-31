@@ -92,6 +92,11 @@ final class PassiveDiagnostics {
         }
     }
 
+    static synchronized void shortenedAppMessage(long now) {
+        PhoneWakeTrace trace = phoneTest.active(now);
+        if (trace != null) trace.shortenedAppMessage(now);
+    }
+
     enum LinkEvent { SETUP, CLOSE, INSTALL }
 
     static synchronized void link(LinkEvent event, boolean waking) {

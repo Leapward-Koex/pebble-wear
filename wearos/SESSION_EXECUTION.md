@@ -79,10 +79,18 @@ References:
 Under **Settings → Battery**, **Sleep sooner after phone activity** is
 experimental and off by default.
 An awake guest gets at least 900 ms after an incoming phone frame and 500 ms
-after an outgoing reply. The usual 1,500 ms still applies while starting,
-reconnecting or waking a parked guest. Messages extend any shorter deadline.
-They cannot shorten an existing one. Turn the setting off if sync becomes
-unreliable.
+after an outgoing reply. Startup, reconnects and wakes from sleep begin with
+the usual 1,500 ms. Turn the setting off to keep that full window after every
+frame if sync becomes unreliable.
+
+With the setting on, a single incoming AppMessage that wakes a parked watchface
+can finish early. PebbleOS acknowledges a successful delivery after the face's
+inbox callback returns. When the relay has forwarded that acknowledgement on
+the same connection, the watch keeps 500 ms for follow-up work. This works
+across watchfaces without changing message contents or frequency. An intervening
+frame, mismatched transaction, negative acknowledgement, failed write or slow
+reply keeps the normal timeout. Phone traffic has its own deadline, so a reply
+cannot shorten other work.
 
 Alarms and snoozes retain a 30-second window until Pebble confirms dismissal
 or snooze. Acknowledgement leaves up to one second to finish. Overlapping
@@ -108,6 +116,10 @@ and protocol endpoint. It retains no message bodies. A wake counts when
 QEMU goes from parked to running. The first trigger is recorded separately
 from replies and later frames. The 9–11 second gap counts help identify
 periodic traffic. Time until QEMU parks includes any work that extends a wake.
+For AppMessage traffic, **Shortened waits** counts the phone deadlines that
+were reduced. Compare **mean … ms running per confirmed wake** on the
+incoming AppMessage line with the setting on and off. Keep the same face and
+phone connection for both tests. The number of wakes may stay the same.
 
 The test does not poll the watch, hold a wake lock or change sleep settings.
 The watch limits events to the 10-minute window even if retrieval is late.

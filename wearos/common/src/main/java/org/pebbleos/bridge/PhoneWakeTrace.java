@@ -10,6 +10,7 @@ import static org.pebbleos.bridge.UsageTotals.Metric.*;
 public final class PhoneWakeTrace {
     public static final long WINDOW_MS = DiagnosticWire.PHONE_WAKE_MS;
     private static final int MAX_SOURCES = 20;
+    private static final int APP_MESSAGE = 48;
     private static final int PROTOCOL = 0x10000, INCOMPLETE = 0x20000;
 
     private static final class Source {
@@ -42,19 +43,24 @@ public final class PhoneWakeTrace {
                     + " ms · 9–11 s wake gaps " + regularWakes + "/" + (wakes - 1);
         }
 
+        String meanRunning() {
+            return wakes == 0 ? "" : " · mean " + running / wakes + " ms running per confirmed wake";
+        }
+
         void append(StringBuilder out, String unit) {
             out.append('\n').append(name);
             if (unit != null) out.append(" · ").append(unit).append(' ').append(events);
             out.append(" · Wakes ").append(wakes);
             if (wakes > 0) out.append(" · ").append(running).append(" ms").append(gaps());
             if (events > 1) out.append(" · 9–11 s event gaps ").append(regularEvents).append('/').append(events - 1);
+            out.append(meanRunning());
         }
     }
 
     private final UsageTotals totals;
     private final long start;
-    private long time, poweredMs, incomingFrames, outgoingFrames;
-    private boolean powered, parked;
+    private long time, poweredMs, incomingFrames, outgoingFrames, shortenedWaits;
+    private boolean powered, parked, sawAppMessage;
     private final Source phone = new Source("Phone");
     private final Source open = new Source("Channel setup"), close = new Source("Channel close");
     private final Source install = new Source("PBW install");
@@ -115,6 +121,10 @@ public final class PhoneWakeTrace {
         if (accept(now)) event(install);
     }
 
+    public void shortenedAppMessage(long now) {
+        if (accept(now)) shortenedWaits++;
+    }
+
     private void event(Source source) {
         latest = source;
         source.event(time - start);
@@ -131,6 +141,7 @@ public final class PhoneWakeTrace {
             id = data != null && data.length >= 4 && unsigned16(data, 0) == data.length - 4
                     ? unsigned16(data, 2) : INCOMPLETE;
         }
+        if (id == APP_MESSAGE) sawAppMessage = true;
         int key = incoming ? id : ~id;
         Source source = sources.get(key);
         if (source == null) {
@@ -157,7 +168,7 @@ public final class PhoneWakeTrace {
             case 16, 17 -> " (Version)";
             case 32 -> " (Music)";
             case 33 -> " (Phone)";
-            case 48 -> " (AppMessage)";
+            case APP_MESSAGE -> " (AppMessage)";
             case 52 -> " (App state)";
             case 911 -> " (Health sync)";
             case 2001 -> " (Ping)";
@@ -230,11 +241,12 @@ public final class PhoneWakeTrace {
                 .append(" · Other ").append(counts[OTHER_WAKES.ordinal()]);
         if (phone.wakes > 0) {
             out.append("\nFirst phone wake at ").append(seconds(phone.first)).append(phone.gaps())
-                    .append("\nRunning after phone wakes ").append(phone.running).append(" ms")
+                    .append("\nRunning after phone wakes ").append(phone.running).append(" ms").append(phone.meanRunning())
                     .append("\nElapsed until park, engine stop or trace end. Other activity can extend this time.");
         }
         out.append("\n\nRelay · Incoming frames ").append(incomingFrames)
                 .append(" · Outgoing frames ").append(outgoingFrames);
+        if (sawAppMessage) out.append("\nAppMessage · Shortened waits ").append(shortenedWaits);
         open.append(out, "Attempts");
         close.append(out, "Events");
         if (install.events > 0) install.append(out, "Requests");

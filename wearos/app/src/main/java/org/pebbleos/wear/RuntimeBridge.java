@@ -58,11 +58,12 @@ final class RuntimeBridge {
     private volatile boolean desiredActive;
     private volatile boolean continuous;
     private volatile int epoch;
-    private int foregroundType = -1;
+    private volatile int foregroundType = -1;
     private String currentApp = "";
     private boolean appSession;
     private volatile boolean adaptiveSleep;
     private final SleepPolicy sleepPolicy = new SleepPolicy();
+    private final PhoneLease phoneLease = new PhoneLease();
     private boolean builtInApp;
     private long foregroundRevision;
     private int capabilities, pendingSnooze = -1;
@@ -333,6 +334,7 @@ final class RuntimeBridge {
         if (!bound) failed("Could not bind firmware service");
     }
     private void releaseConnection() {
+        phoneLease.cancelMatch();
         MotionDiagnostics.interrupt();
         warmResumeStarted = -1;
         foregroundType = -1;
@@ -394,7 +396,8 @@ final class RuntimeBridge {
         status = blocked ? "Pebble stopped" : "Recovering Pebble…";
         android.util.Log.w("PebbleRecovery",reason);
         main.removeCallbacks(reconnect);
-        if (!blocked && (desiredActive || uiActive || RuntimeService.enabled(context) || SystemClock.elapsedRealtime() < leaseUntil))
+        if (!blocked && (desiredActive || uiActive || RuntimeService.enabled(context)
+                || SystemClock.elapsedRealtime() < Math.max(leaseUntil, phoneLease.until())))
             main.postDelayed(reconnect, count * 1000L);
         redraw();
     }
@@ -486,6 +489,8 @@ final class RuntimeBridge {
         Runnable finished = idleWatchfaceFinished;
         idleWatchfaceLease = null;
         idleWatchfaceFinished = null;
+        // The guest confirms a running face before we park. Its console query can still be pending.
+        if (completed && foregroundType < 0) foregroundType = 1;
         if (completed || timedOut) {
             lastIdleWatchfaceMs = SystemClock.elapsedRealtime() - idleWatchfaceStarted;
             if (completed) idleWatchfaceCompleted++;
@@ -540,6 +545,7 @@ final class RuntimeBridge {
             if (kind == 26) { backgroundDeadline = value; refreshBackground(); return; }
             if (kind == 25) { context.getSharedPreferences("runtime",0).edit().remove("lastApp").apply(); return; }
             if (kind == 22) {
+                phoneLease.cancelMatch();
                 MotionDiagnostics.interrupt();
                 foregroundRevision++;
                 foregroundType = -1;
@@ -639,13 +645,14 @@ final class RuntimeBridge {
 
     void adaptiveSleep(boolean enabled) {
         adaptiveSleep = enabled;
+        if (!enabled) phoneLease.cancelMatch();
     }
 
     void sleepOptionsChanged() {
         onMain(() -> {
             if (context != null) {
-                adaptiveSleep = context.getSharedPreferences(RuntimeService.PREFS, 0)
-                        .getBoolean(WatchOptions.ADAPTIVE_SLEEP, false);
+                adaptiveSleep(context.getSharedPreferences(RuntimeService.PREFS, 0)
+                        .getBoolean(WatchOptions.ADAPTIVE_SLEEP, false));
                 refreshAppSession();
             }
         });
@@ -717,9 +724,31 @@ final class RuntimeBridge {
         if (!value) updatePower();
         if (value && remote == null && !bound && !blocked) bind();
     }); }
-    void phoneTraffic(boolean incoming, Wire.Frame frame) {
-        PassiveDiagnostics.phoneFrame(incoming, frame, !desiredActive);
-        lease(SleepPolicy.phoneMillis(adaptiveSleep, incoming, ready, parked));
+    PhoneLease.Reply phoneTraffic(Object relay, boolean incoming, Wire.Frame frame) {
+        boolean waking = !desiredActive;
+        PassiveDiagnostics.phoneFrame(incoming, frame, waking);
+        PhoneLease.Reply reply = phoneLease.frame(SystemClock.elapsedRealtime(), relay, incoming, frame,
+                adaptiveSleep, ready, parked, waking && foregroundType == 1);
+        scheduleLeaseUpdate();
+        return reply;
+    }
+
+    void phoneReplyForwarded(PhoneLease.Reply reply) {
+        if (reply == null) return;
+        onMain(() -> {
+            // The ACK may beat the firmware's unpark callback. It already proves delivery.
+            long now = SystemClock.elapsedRealtime();
+            if (adaptiveSleep && ready && foregroundType == 1 && !uiActive && !continuous
+                    && phoneLease.forwarded(now, reply)) {
+                PassiveDiagnostics.shortenedAppMessage(now);
+                updatePower();
+            }
+        });
+    }
+
+    void phoneDisconnected() {
+        phoneLease.cancelMatch();
+        lease(1500);
     }
 
     void alarmStarted(int kind) {
@@ -739,6 +768,9 @@ final class RuntimeBridge {
     void lease(long milliseconds) {
         long until = SystemClock.elapsedRealtime()+Math.max(1,Math.min(30000,milliseconds));
         incomingLease.accumulateAndGet(until,Math::max);
+        scheduleLeaseUpdate();
+    }
+    private void scheduleLeaseUpdate() {
         if (Looper.myLooper() == main.getLooper()) applyLease();
         else if (leasePosted.compareAndSet(false,true)) main.post(this::applyLease);
     }
@@ -754,6 +786,8 @@ final class RuntimeBridge {
         long now=SystemClock.elapsedRealtime();
         scopedLeases.values().removeIf(until->until<=now);
         long until = Math.max(Math.max(leaseUntil, installUntil), Math.max(bootUntil, sleepPolicy.alarmUntil()));
+        // A phone ACK can only release phone time. Include generic requests still queued for main.
+        until = Math.max(until, Math.max(phoneLease.until(), incomingLease.get()));
         for(long deadline:scopedLeases.values()) until=Math.max(until,deadline);
         long remaining=until-now;
         boolean leased = remaining > 0;
