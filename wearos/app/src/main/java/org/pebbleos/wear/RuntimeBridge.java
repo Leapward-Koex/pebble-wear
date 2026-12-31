@@ -9,6 +9,7 @@ import java.io.*;
 import java.nio.ByteBuffer;
 import java.util.concurrent.*;
 import org.pebbleos.bridge.DiagnosticWire;
+import org.pebbleos.bridge.Wire;
 import org.pebbleos.bridge.UsageTotals.Metric;
 import org.pebbleos.bridge.WatchOptions;
 
@@ -34,6 +35,7 @@ final class RuntimeBridge {
     private volatile IFirmware remote;
     private volatile boolean ready, parked = true;
     private volatile int pid;
+    private volatile int qemuPid;
     private volatile long generation;
     private volatile long deliveredFrames, drawnFrames;
     private long lastDrawnVersion;
@@ -210,6 +212,7 @@ final class RuntimeBridge {
         return activeFace;
     }
     int firmwarePid() { return pid; }
+    int qemuPid() { return qemuPid; }
     private void updateFrames() {command(service->service.frames(frameListener!=null && (uiActive || ambientLease!=null)));}
     void listen(Runnable listener) { onMain(() -> { frameListener = listener; updateFrames(); if (listener != null) listener.run(); }); }
     private void redraw() { if (frameListener != null) frameListener.run(); }
@@ -261,10 +264,10 @@ final class RuntimeBridge {
                                 main.post(deliverFrame);
                             }
                         }
-                        @Override public void state(boolean running, boolean sleeping, int process, String error) {
+                        @Override public void state(boolean running, boolean sleeping, int process, int child, String error) {
                             main.post(() -> {
                                 if (session != epoch) return;
-                                ready = running; parked = sleeping; pid = process;
+                                ready = running; parked = sleeping; pid = process; qemuPid = child;
                                 if (!running || sleeping) {
                                     MotionDiagnostics.interrupt();
                                 }
@@ -343,7 +346,7 @@ final class RuntimeBridge {
         endAmbient(false);
         synchronized (installLock) { if (pendingInstall != null) pendingInstall.complete(false); }
         backgroundDeadline=0; bootUntil=0; if(context!=null) BackgroundJobs.schedule(context,0);
-        ++epoch; remote = null; ready = false; parked = true; pid = 0;
+        ++epoch; remote = null; ready = false; parked = true; pid = 0; qemuPid = 0;
         PassiveDiagnostics.engine(false, true);
         if (hardware != null) hardware.reset();
         cancelPulse();
@@ -714,10 +717,8 @@ final class RuntimeBridge {
         if (!value) updatePower();
         if (value && remote == null && !bound && !blocked) bind();
     }); }
-    void phoneTraffic(boolean incoming) {
-        if (!desiredActive) {
-            PassiveDiagnostics.trigger(Metric.PHONE_WAKES);
-        }
+    void phoneTraffic(boolean incoming, Wire.Frame frame) {
+        PassiveDiagnostics.phoneFrame(incoming, frame, !desiredActive);
         lease(SleepPolicy.phoneMillis(adaptiveSleep, incoming, ready, parked));
     }
 

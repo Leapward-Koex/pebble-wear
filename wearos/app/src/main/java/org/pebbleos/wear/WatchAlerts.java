@@ -115,7 +115,7 @@ final class WatchAlerts implements AlertSession.Port, AutoCloseable {
     }
 
     @Override public void firmware(Wire.Frame frame, boolean muted) throws IOException {
-        RuntimeBridge.INSTANCE.phoneTraffic(true);
+        RuntimeBridge.INSTANCE.phoneTraffic(true, frame);
         if (muted) RuntimeBridge.INSTANCE.mutedNotification();
         SppStream.write(frame, firmware);
     }

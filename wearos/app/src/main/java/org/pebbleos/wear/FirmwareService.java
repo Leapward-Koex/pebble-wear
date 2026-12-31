@@ -37,8 +37,10 @@ public final class FirmwareService extends Service implements NativeEngine.Event
     private int restoreWorker=-1;
     private int frameInterval=50;
     private void emitState(String error) {
-        if (events != null) try { events.state(engine.nativeReady(), engine.nativeIsParked(), Process.myPid(), error); }
-        catch (RemoteException ignored) {}
+        if (events != null) try {
+            events.state(engine.nativeReady(), engine.nativeIsParked(), Process.myPid(),
+                    engine instanceof QemuEngine emulator ? emulator.childPid() : 0, error);
+        } catch (RemoteException ignored) {}
     }
     private void boot() {
         input.execute(() -> {
@@ -66,7 +68,7 @@ public final class FirmwareService extends Service implements NativeEngine.Event
                     callback.asBinder().linkToDeath(() -> Process.killProcess(Process.myPid()), 0);
                     if (!booted) { booted = true; boot(); }
                     emitState("");
-                } catch (Exception error) { try { callback.state(false, true, Process.myPid(), error.getMessage()); } catch (RemoteException ignored) {} }
+                } catch (Exception error) { try { callback.state(false, true, Process.myPid(), 0, error.getMessage()); } catch (RemoteException ignored) {} }
             });
         }
         @Override public void refresh(int token) { engine.nativeRefresh(token); }

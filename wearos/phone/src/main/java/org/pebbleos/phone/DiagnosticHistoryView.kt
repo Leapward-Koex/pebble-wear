@@ -87,7 +87,7 @@ internal class DiagnosticHistoryView(
                 })
             }
         }
-        join(actions, row(context, "Manage saved tests", "Your last ${DiagnosticHistory.LIMIT} tests for this watch stay on this phone.") {
+        join(actions, row(context, "Manage saved tests", "Your last ${DiagnosticHistory.LIMIT} motion and timed tests for this watch stay on this phone.") {
             manage()
         })
         add(body, actions, 12)
@@ -95,13 +95,13 @@ internal class DiagnosticHistoryView(
 
     private fun manage() {
         val copy = if (history.records.size > 1) "Copy all saved reports" else "Copy report"
-        AlertDialog.Builder(context).setTitle("Manage saved tests")
+        AlertDialog.Builder(context).setTitle("Motion and timed tests")
             .setItems(arrayOf(copy, "Clear saved tests")) { _, index ->
                 if (index == 0) {
                     copyReports(true)
                 } else {
                     AlertDialog.Builder(context).setTitle("Clear saved tests?")
-                        .setMessage("This deletes all saved reports for this watch from your phone.")
+                        .setMessage("This deletes saved motion and timed tests for this watch from your phone.")
                         .setNegativeButton("Cancel", null)
                         .setPositiveButton("Clear") { _, _ -> diagnostics.clearHistory() }.show()
                 }

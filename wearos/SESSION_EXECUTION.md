@@ -89,3 +89,28 @@ or snooze. Acknowledgement leaves up to one second to finish. Overlapping
 alerts, worker deadlines, transfers and interactive sessions keep their own
 wake time. These changes leave the guest firmware and the interactive frame
 rate target unchanged.
+
+## Testing phone wakes during always-on display
+
+On an unplugged watch, leave Pebble on the watchface with **Minimal clock**
+selected. Keep the phone connected. In the phone app, open **Settings →
+Battery diagnostics → Tests** and tap **Start phone wake test**. Let the
+watch dim normally. You can lock the phone or leave the page.
+
+After 10 minutes, open **Results → Phone wakes → Copy report**. The phone
+saves the latest report for each watch. If the phone app closed or lost
+contact, reopen Battery diagnostics with the watch nearby. Restarting the
+watch app process loses an uncollected test. Cancelling keeps the last
+completed report. Everyday usage counters continue independently.
+
+The test counts relay setup, disconnects, installs and traffic by direction
+and protocol endpoint. It retains no message bodies. A wake counts when
+QEMU goes from parked to running. The first trigger is recorded separately
+from replies and later frames. The 9–11 second gap counts help identify
+periodic traffic. Time until QEMU parks includes any work that extends a wake.
+
+The test does not poll the watch, hold a wake lock or change sleep settings.
+The watch limits events to the 10-minute window even if retrieval is late.
+CPU time and whole-watch charge use separate readings at start and retrieval
+when available. They are omitted if retrieval is over five seconds late.
+Battery percentage covers all apps and may stay unchanged during a short test.
