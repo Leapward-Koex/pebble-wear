@@ -77,6 +77,19 @@ public final class WatchLink extends WearableListenerService {
             case DiagnosticWire.BEGIN, DiagnosticWire.END -> {
                 return diagnostics(context, DiagnosticWire.END.equals(command));
             }
+            case WatchOptions.CURRENT_LOG -> {
+                DataMap reply = new DataMap();
+                reply.putString(WatchOptions.CURRENT_LOG, runtime.currentLog());
+                return reply;
+            }
+            case WatchOptions.CRASH_REPORTS, WatchOptions.CLEAR_CRASH_REPORTS -> {
+                // Recovery can be blocked. Read reports without starting the guest or the relay.
+                var directory = context.getNoBackupFilesDir().toPath();
+                if (WatchOptions.CLEAR_CRASH_REPORTS.equals(command)) CrashReports.clear(directory);
+                DataMap reply = new DataMap();
+                reply.putStringArrayList(WatchOptions.CRASH_REPORTS, CrashReports.read(directory));
+                return reply;
+            }
             case WatchOptions.CONNECTION -> {
                 boolean enabled = request.getBoolean(WatchOptions.CONNECTION);
                 RuntimeService.enable(context, enabled);

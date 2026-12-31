@@ -6,6 +6,17 @@ import org.junit.Test
 class PhoneNavigationTest {
     private val navigation = PhoneNavigation()
 
+    @Test fun crashReportReturnsToHistoryAndThenSettings() {
+        navigation.move("Settings", "Reports", 90)
+        navigation.move("Reports", "Report", 50)
+        val restored = PhoneNavigation()
+        restored.restore(PhoneNavigation.destination("Report"), navigation.saveTrail(), navigation.saveOffsets())
+        assertEquals("Reports", restored.parent)
+        assertEquals(50, restored.move("Report", restored.parent!!, 0))
+        assertEquals("Settings", restored.parent)
+        assertEquals(90, restored.move("Reports", restored.parent!!, 0))
+    }
+
     @Test fun nestedUpdatesReturnToOrigin() {
         assertEquals(0, navigation.move("Overview", "Battery", 36))
         navigation.move("Battery", "Diagnostics", 450)

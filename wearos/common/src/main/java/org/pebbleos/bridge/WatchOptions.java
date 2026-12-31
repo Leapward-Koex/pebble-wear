@@ -58,6 +58,11 @@ public final class WatchOptions {
     public static final int MAX_RUNNING_APPS = 24;
     public static final String CONNECTION = "phone";
     public static final String REVIEW_PERMISSIONS = "reviewPermissions";
+    public static final String CRASH_REPORTS = "crashReports";
+    public static final String CURRENT_LOG = "currentLog";
+    public static final String CLEAR_CRASH_REPORTS = "clearCrashReports";
+    public static final int REPORT_COUNT = 3;
+    public static final int REPORT_BYTES = 20 * 1024;
     public static final String DEFAULT_DISPLAY = "smooth";
 
     public static boolean validGesture(String value) {

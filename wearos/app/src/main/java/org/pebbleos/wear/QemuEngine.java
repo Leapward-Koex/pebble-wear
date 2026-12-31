@@ -40,6 +40,8 @@ final class QemuEngine extends FirmwareEngine {
     private volatile boolean parking;
     private volatile boolean bootDrawn;
     private volatile int pid;
+    private final CountDownLatch consoleClosed = new CountDownLatch(2);
+    private final AtomicBoolean failing = new AtomicBoolean();
     private int frameInterval = 50; // guarded by displayGate
     private volatile short[] pcm = new short[0];
     private final java.util.concurrent.atomic.AtomicInteger frameFence = new java.util.concurrent.atomic.AtomicInteger();
@@ -52,8 +54,15 @@ final class QemuEngine extends FirmwareEngine {
         return ready && desiredActive && !parking && !parked && !closed && child.isAlive();
     }
     private void fail(Exception error) {
+        if (closed || !failing.compareAndSet(false, true)) return;
+        // waitFor() and the RPC reader can beat the final serial output.
+        if (child != null && !child.isAlive()) {
+            try { consoleClosed.await(250, TimeUnit.MILLISECONDS); }
+            catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        }
         if (closed) return;
         Log.e("PebbleFirmware", "ARM guest failure", error);
+        events.log("ARM guest failure: " + Log.getStackTraceString(error));
         events.failed(error.getMessage() == null ? error.toString() : error.getMessage());
         close();
     }
@@ -222,7 +231,7 @@ final class QemuEngine extends FirmwareEngine {
             builder.directory(directory).redirectErrorStream(true);
             builder.environment().put("PEBBLE_WEAR_FAST_DISPLAY", "1");
             child = builder.start();
-            log(child.getInputStream(), "QEMU");
+            log(child.getInputStream(), "QEMU: ");
             monitor = new QemuMonitor(qmp, child);
             pid = Integer.parseInt(new String(Files.readAllBytes(pidfile.toPath()), StandardCharsets.US_ASCII).trim());
             if (pid <= 1) throw new IOException("Invalid ARM emulator PID");
@@ -266,7 +275,7 @@ final class QemuEngine extends FirmwareEngine {
                 }
             });
             LocalSocket logging = QemuMonitor.connect(console, child);
-            foreground = new GuestForeground(logging, events::foreground);
+            foreground = new GuestForeground(logging, events::foreground, events::log, consoleClosed::countDown);
             if (!BuildConfig.SHARED_FRAMEBUFFER) display = new QemuDisplay(screen, child);
             Thread frames = new Thread(this::frames, "Pebble-guest-display");
             frames.setDaemon(true); frames.start();
@@ -285,8 +294,14 @@ final class QemuEngine extends FirmwareEngine {
     private void log(InputStream stream, String prefix) {
         Thread logger = new Thread(() -> {
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-                String line; while ((line = reader.readLine()) != null) Log.d("PebbleFirmware", prefix + line);
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    String message = prefix + line;
+                    Log.d("PebbleFirmware", message);
+                    events.log(message);
+                }
             } catch (IOException ignored) {}
+            finally { consoleClosed.countDown(); }
         }, "Pebble-guest-log");
         logger.setDaemon(true); logger.start();
     }

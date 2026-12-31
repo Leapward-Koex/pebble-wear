@@ -242,9 +242,12 @@ final class RuntimeBridge {
                 if (session != epoch) return;
                 remote = IFirmware.Stub.asInterface(binder);
                 try {
-                    shared = SharedMemory.create("PebbleFrame",FirmwareService.FRAME_BYTES);
-                    pixels = shared.mapReadOnly();
+                    shared = SharedMemory.create("PebbleFrame",FirmwareService.SHARED_BYTES);
+                    synchronized (frameLock) { pixels = shared.mapReadOnly(); }
                     remote.attach(shared, new IFirmwareEvents.Stub() {
+                        @Override public void fault() {
+                            main.post(() -> { if (session == epoch) saveCrash("PebbleOS fault"); });
+                        }
                         @Override public void frame(long version, boolean legacy) {
                             synchronized (frameLock) {
                                 if (session != epoch || pixels == null) return;
@@ -348,7 +351,35 @@ final class RuntimeBridge {
         synchronized (frameLock) { if (pixels != null) { SharedMemory.unmap(pixels); pixels = null; } }
         if (shared != null) { shared.close(); shared = null; }
     }
+    private String consoleSnapshot() {
+        synchronized (frameLock) {
+            return pixels == null ? "" : new FirmwareConsole(pixels).snapshot();
+        }
+    }
+    String currentLog() {
+        String tail = consoleSnapshot();
+        return tail.isEmpty() ? "" : formatReport("Current log", tail);
+    }
+    private String formatReport(String reason, String tail) {
+        String summary = reason.substring(0, Math.min(reason.length(), 512));
+        return java.time.Instant.now() + "  " + summary +
+                "\nPebble Full " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")" +
+                "\n" + Build.MANUFACTURER + " " + Build.MODEL + " · Android API " + Build.VERSION.SDK_INT +
+                "\nGuest ELF SHA-256: " + BuildConfig.GUEST_SHA256 +
+                "\nFirmware PID: " + pid + " · " + status +
+                "\nLast app ID: " + context.getSharedPreferences("runtime", 0).getInt("lastApp", -1) +
+                "\n\nRecent PebbleOS and QEMU output\n" + (tail.isEmpty() ? "(no output)" : tail);
+    }
+    private void saveCrash(String reason) {
+        // Copy while the shared mapping is still alive, before recovery unmaps it.
+        String report = formatReport(reason, consoleSnapshot());
+        io.execute(() -> {
+            try { CrashReports.save(context.getNoBackupFilesDir().toPath(), report); }
+            catch (IOException error) { android.util.Log.w("PebbleRecovery", "Could not save crash report", error); }
+        });
+    }
     private void failed(String reason) {
+        saveCrash(reason);
         WatchLink.closeAll();
         releaseConnection();
         var prefs = context.getSharedPreferences("recovery",0);

@@ -18,6 +18,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import com.google.android.gms.wearable.*
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.CancellationException
@@ -30,6 +32,10 @@ import org.pebbleos.bridge.Wire
 import org.pebbleos.bridge.AmbientStyle
 import org.pebbleos.bridge.BackupWire
 import org.pebbleos.bridge.DiagnosticWire
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 class MainActivity : FragmentActivity() {
     private lateinit var body: LinearLayout
@@ -49,6 +55,24 @@ class MainActivity : FragmentActivity() {
     private val watchName get() = prefs.getString("watchName", null).orEmpty().ifBlank { "Your watch" }
     private var findingWatch = false
     private var updatingWatch = false
+    private var reports: ArrayList<String>? = null
+    private var selectedReport: String? = null
+    private val saveReport = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        val content = selectedReport
+        if (uri != null && content != null) lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val stream = contentResolver.openOutputStream(uri) ?: throw java.io.IOException()
+                    stream.use { it.write(content.toByteArray()) }
+                }
+                report("File saved. You can attach it to a message.")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                report("Couldn’t save this report. Choose another location and try again.")
+            }
+        }
+    }
     private val settingsModel by lazy { ViewModelProvider(this)[WatchSettingsModel::class.java] }
     private val watchOptions get() = settingsModel.state.value.options
     private var settingsNotice: TextView? = null
@@ -202,6 +226,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         backupScreen.saveState(outState)
+        outState.putStringArrayList("reports", reports)
+        outState.putString("selectedReport", selectedReport)
         outState.putString("page", page)
         outState.putStringArrayList("trail", navigation.saveTrail())
         outState.putBundle("offsets", Bundle().apply {
@@ -224,6 +250,8 @@ class MainActivity : FragmentActivity() {
         watchUpdater.select(prefs.getString("watch", null))
         backupScreen = BackupScreen(this, watchUpdater, settingsModel)
         backupScreen.restoreState(state)
+        reports = state?.getStringArrayList("reports")
+        selectedReport = state?.getString("selectedReport")
         page = PhoneNavigation.destination(state?.getString("page") ?: intent.getStringExtra("page"))
         val offsets = state?.getBundle("offsets")
         navigation.restore(page, state?.getStringArrayList("trail"),
@@ -315,6 +343,8 @@ class MainActivity : FragmentActivity() {
             "Update" -> if (prefs.contains("watch")) "Watch update" else "Watch installation"
             "Backups" -> "Backup & restore"
             "Diagnostics" -> "Battery diagnostics"
+            "Reports" -> "Crash reports"
+            "Report" -> "Report details"
             else -> appName
         }
         val bar = if (topLevel) topBar(heading) else toolbar(this, heading, ::back)
@@ -384,6 +414,8 @@ class MainActivity : FragmentActivity() {
             "Notifications" -> notifications()
             "Update" -> watchUpdate()
             "Diagnostics" -> batteryDiagnostics()
+            "Reports" -> crashReports()
+            "Report" -> previewReport()
             "About" -> about()
             else -> overview()
         }
@@ -458,6 +490,8 @@ class MainActivity : FragmentActivity() {
         if (next == "Update" && next != page) manualInstall = false
         scrollPosition = navigation.move(page, next, scrollPosition)
         page = next
+        if (next != "Reports" && next != "Report") reports = null
+        if (next != "Report") selectedReport = null
         message = ""
         if (next == "Diagnostics" && foreground) {
             observeDiagnostics()
@@ -976,9 +1010,101 @@ class MainActivity : FragmentActivity() {
             if (selected) {
                 entry(R.drawable.ic_backup, "Backup & restore") { navigate("Backups") }
                 entry(R.drawable.ic_activity, "Battery diagnostics") { navigate("Diagnostics") }
+                entry(R.drawable.ic_list, "Crash reports", "Get recent failures from your watch") {
+                    navigate("Reports")
+                    fetchReports()
+                }
             }
             entry(R.drawable.ic_info, "About & help", "${BuildConfig.VERSION_NAME}") { navigate("About") }
         }
+    }
+
+    private fun crashReports() {
+        if (!prefs.contains("watch")) {
+            copy("Choose a watch to get its crash reports.")
+            action("Find my watch", true, ::chooseWatch)
+            return
+        }
+        copy("Your watch keeps up to three reports. They may include song titles, notifications or other private text. Review a report before sharing it.")
+        reports?.let { items ->
+            if (items.isEmpty()) {
+                row("No reports saved", "If Pebble froze or closed without a report, get the current log before restarting it.")
+            } else {
+                section("Newest first")
+                val formatter = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withZone(ZoneId.systemDefault())
+                items.forEach { item ->
+                    val header = item.substringBefore('\n')
+                    val timestamp = header.substringBefore("  ")
+                    val localTime = runCatching { formatter.format(Instant.parse(timestamp)) }.getOrDefault(timestamp)
+                    row(header.substringAfter("  "), localTime) {
+                        selectedReport = item
+                        navigate("Report")
+                    }
+                }
+            }
+        }
+        action("Refresh reports", reports.isNullOrEmpty()) { fetchReports() }
+        action("Get current log") {
+            val node = prefs.getString("watch", null) ?: return@action
+            runWatchTask {
+                val reply = watchRequest(node, WatchOptions.CURRENT_LOG)
+                if (page != "Reports" || node != prefs.getString("watch", null)) return@runWatchTask
+                val content = reply.getString(WatchOptions.CURRENT_LOG)
+                when {
+                    content == null || content.toByteArray().size > WatchOptions.REPORT_BYTES ->
+                        report("Update $appName on your watch to get its current log.")
+                    content.isEmpty() -> report("No current log. Open $appName on the watch and try again.")
+                    else -> {
+                        selectedReport = content
+                        navigate("Report")
+                    }
+                }
+            }
+        }
+        if (!reports.isNullOrEmpty()) row("Clear reports on watch") {
+            AlertDialog.Builder(this).setTitle("Clear crash reports?")
+                .setMessage("This removes all reports from your watch. Files saved on your phone will stay there.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Clear") { _, _ -> fetchReports(clear = true) }.show()
+        }
+    }
+    private fun fetchReports(clear: Boolean = false) {
+        val node = prefs.getString("watch", null) ?: return
+        runWatchTask {
+            val command = if (clear) WatchOptions.CLEAR_CRASH_REPORTS else WatchOptions.CRASH_REPORTS
+            val reply = watchRequest(node, command)
+            if (page != "Reports" || node != prefs.getString("watch", null)) return@runWatchTask
+            val items = reply.getStringArrayList(WatchOptions.CRASH_REPORTS)
+            if (items == null || items.size > WatchOptions.REPORT_COUNT ||
+                items.any { it.isEmpty() || it.toByteArray().size > WatchOptions.REPORT_BYTES }) {
+                report("Update $appName on your watch to get crash reports.")
+                return@runWatchTask
+            }
+            reports = items
+            message = if (clear) "Crash reports cleared." else ""
+            render()
+        }
+    }
+    private fun previewReport() {
+        val content = selectedReport
+        if (content == null) {
+            action("Back to reports", true) { navigate("Reports") }
+            return
+        }
+        action("Save text file", true) {
+            try { saveReport.launch("pebble-log-${content.take(19).replace(':', '-')}.txt") }
+            catch (_: android.content.ActivityNotFoundException) { report("File picker unavailable. Use Share text instead.") }
+        }
+        action("Share text") {
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, "$appName diagnostics")
+                .putExtra(Intent.EXTRA_TEXT, content)
+            startActivity(Intent.createChooser(send, "Share diagnostics"))
+        }
+        add(body, text(this, content, 13, INK).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextIsSelectable(true)
+        }, 8)
     }
 
     private fun observeDiagnostics() {
