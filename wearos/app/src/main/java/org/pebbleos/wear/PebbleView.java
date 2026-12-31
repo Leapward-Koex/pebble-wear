@@ -63,6 +63,7 @@ final class PebbleView extends View {
         .16f,0,0,0,0, 0,.16f,0,0,0, 0,0,.16f,0,0, 0,0,0,1,0});
     private final android.text.TextPaint statusPaint=new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
     private android.text.StaticLayout statusLayout;
+    private final int primary, onPrimary, surface, muted, statusBackground;
     private final Drawable startingIcon;
     private final Drawable recoveryIcon;
     private String lastStatus;
@@ -148,10 +149,16 @@ final class PebbleView extends View {
     PebbleView(Context context, Consumer<String> gestureAction) {
         super(context);
         clock = new AmbientClock(context);
-        startingIcon = context.getDrawable(R.drawable.watch_watch);
+        // Resolve once. The controls are drawn for every interactive frame.
+        primary = context.getColor(R.color.pebble_dark_primary);
+        onPrimary = context.getColor(R.color.pebble_dark_on_primary);
+        surface = context.getColor(R.color.pebble_dark_surface);
+        muted = context.getColor(R.color.pebble_dark_muted);
+        statusBackground = context.getColor(R.color.pebble_dark_background);
+        startingIcon = context.getDrawable(R.drawable.brand_pixels);
         recoveryIcon = context.getDrawable(R.drawable.watch_warning).mutate();
-        recoveryIcon.setTint(WatchPage.AMBER);
-        statusPaint.setColor(Ui.TEXT);
+        recoveryIcon.setTint(context.getColor(R.color.pebble_warning));
+        statusPaint.setColor(context.getColor(R.color.pebble_dark_ink));
         statusPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         this.gestureAction = gestureAction;
@@ -282,6 +289,7 @@ final class PebbleView extends View {
         paint.setColor(Color.WHITE);
         paint.setTextAlign(Paint.Align.CENTER);
         if (!ambient && !RuntimeBridge.INSTANCE.nativeReady()) {
+            canvas.drawColor(statusBackground);
             drawStatus(canvas, RuntimeBridge.INSTANCE.status(), RuntimeBridge.INSTANCE.recoveryBlocked());
             return;
         }
@@ -320,7 +328,7 @@ final class PebbleView extends View {
         control(canvas, getWidth() * .84f, getHeight() * .20f, 1);
         control(canvas, getWidth() * .955f, getHeight() * .50f, 2);
         control(canvas, getWidth() * .84f, getHeight() * .80f, 3);
-        paint.setColor(Ui.MUTED);
+        paint.setColor(muted);
         canvas.drawRoundRect(getWidth() * .44f, getHeight() * .94f, getWidth() * .56f,
                 getHeight() * .953f, getHeight() * .007f, getHeight() * .007f, paint);
     }
@@ -352,9 +360,9 @@ final class PebbleView extends View {
         if (recovery) {
             y += statusLayout.getHeight() + gap;
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(Ui.ACCENT);
+            paint.setColor(primary);
             canvas.drawRoundRect(centre - side * .31f, y, centre + side * .31f, y + button, button / 2f, button / 2f, paint);
-            paint.setColor(Ui.BG);
+            paint.setColor(onPrimary);
             paint.setTextSize(statusPaint.getTextSize());
             canvas.drawText("Recovery", centre, y + (button - paint.descent() - paint.ascent()) / 2f, paint);
         }
@@ -365,9 +373,9 @@ final class PebbleView extends View {
         float radius = getWidth() * .038f;
         float mark = radius * .39f;
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(pressed ? Ui.ACCENT : WatchPage.SURFACE);
+        paint.setColor(pressed ? primary : surface);
         canvas.drawCircle(x, y, radius, paint);
-        paint.setColor(pressed ? Ui.BG : Ui.ACCENT);
+        paint.setColor(pressed ? onPrimary : primary);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(Math.max(1, getWidth() * .006f));
         paint.setStrokeCap(Paint.Cap.ROUND);

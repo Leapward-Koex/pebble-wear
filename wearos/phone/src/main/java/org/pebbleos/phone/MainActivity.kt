@@ -558,7 +558,7 @@ class MainActivity : FragmentActivity() {
     private fun TextView.dot(connected: Boolean) {
         val size = dp(context, 8)
         val dot = surface(context, LIME, 6, 0).apply {
-            if (connected) setColor(0xff77e0ae.toInt())
+            if (connected) setColor(context.getColor(R.color.pebble_success))
             setBounds(0, 0, size, size)
         }
         compoundDrawablePadding = dp(context, 8)

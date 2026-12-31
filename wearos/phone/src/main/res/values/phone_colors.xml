@@ -7,7 +7,7 @@
     <color name="pebble_forest">#B6380A</color>
     <color name="pebble_on_primary">#FFFFFF</color>
     <color name="pebble_mint">#FFE6DA</color>
-    <color name="pebble_lime">#FF864D</color>
+    <color name="pebble_lime">@color/pebble_orange</color>
     <color name="pebble_hero">#22252B</color>
     <color name="pebble_hero_detail">#D4D8DC</color>
     <color name="pebble_hero_ink">#FFFFFF</color>

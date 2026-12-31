@@ -11,8 +11,6 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
-import android.content.res.ColorStateList;
-import android.graphics.Color;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
@@ -102,7 +100,7 @@ public final class WearAppsActivity extends Activity {
             return;
         }
         list = new ListView(this);
-        list.setBackgroundColor(Color.BLACK);
+        list.setBackgroundColor(getColor(R.color.pebble_dark_background));
         list.setDivider(null);
         list.setItemsCanFocus(true);
         list.setClipToPadding(false);
@@ -122,7 +120,7 @@ public final class WearAppsActivity extends Activity {
     }
 
     private TextView hint() {
-        var hint = Ui.text(this, "", 12, Ui.MUTED);
+        var hint = Ui.text(this, "", 12, getColor(R.color.pebble_dark_muted));
         hint.setGravity(Gravity.CENTER);
         int inset = Ui.dp(this, 6);
         hint.setPadding(inset, inset, inset, inset);
@@ -141,7 +139,7 @@ public final class WearAppsActivity extends Activity {
             setOrientation(VERTICAL);
             setGravity(Gravity.CENTER_HORIZONTAL);
             if (labelled) {
-                var title = Ui.title(getContext(), getString(R.string.wear_apps), 16);
+                var title = Ui.title(getContext(), getString(R.string.wear_apps), 16, getColor(R.color.pebble_dark_ink));
                 title.setGravity(Gravity.CENTER);
                 title.setAccessibilityHeading(true);
                 int margin = Ui.dp(getContext(), 15);
@@ -154,9 +152,9 @@ public final class WearAppsActivity extends Activity {
             buttons.setGravity(Gravity.CENTER);
             addView(buttons);
             int size = Ui.dp(getContext(), 48);
-            buttons.addView(shortcut(R.drawable.ic_grid_controls, getString(R.string.launcher_controls), 0xff20362f,
+            buttons.addView(shortcut(R.drawable.ic_grid_controls, getString(R.string.launcher_controls), getColor(R.color.pebble_dark_selected),
                     WearAppsActivity.this::showControls), size, size);
-            recent = shortcut(R.drawable.ic_grid_recents, getString(R.string.launcher_recents), WatchPage.SURFACE,
+            recent = shortcut(R.drawable.ic_grid_recents, getString(R.string.launcher_recents), getColor(R.color.pebble_dark_surface),
                     WearAppsActivity.this::openRecents);
             recent.setOnLongClickListener(v -> {
                 showControls();
@@ -173,7 +171,7 @@ public final class WearAppsActivity extends Activity {
             button.setImageResource(icon);
             button.setContentDescription(label);
             button.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            button.setBackground(new InsetDrawable(new RippleDrawable(ColorStateList.valueOf(0x44ffffff),
+            button.setBackground(new InsetDrawable(new RippleDrawable(getColorStateList(R.color.pebble_dark_ripple),
                     Ui.shape(color, 24, getContext()), null), Ui.dp(getContext(), 5)));
             int inset = Ui.dp(getContext(), 13);
             button.setPadding(inset, inset, inset, inset);
@@ -413,8 +411,8 @@ public final class WearAppsActivity extends Activity {
             int inset = Ui.dp(getContext(), 10);
             int gap = Ui.dp(getContext(), 2);
             setMinimumHeight(Ui.dp(getContext(), 52));
-            setBackground(new InsetDrawable(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),
-                    Ui.shape(WatchPage.SURFACE, 25, getContext()), null), 0, gap, 0, gap));
+            setBackground(new InsetDrawable(new RippleDrawable(getColorStateList(R.color.pebble_dark_ripple),
+                    Ui.shape(getColor(R.color.pebble_dark_surface), 25, getContext()), null), 0, gap, 0, gap));
             setPadding(inset, inset, inset, inset);
             setFocusable(true);
             var holder = new FrameLayout(getContext());
@@ -426,7 +424,7 @@ public final class WearAppsActivity extends Activity {
             int mark = Ui.dp(getContext(), 14);
             holder.addView(badge, new FrameLayout.LayoutParams(mark, mark, Gravity.BOTTOM | Gravity.END));
             addView(holder, new LayoutParams(size + gap, size + gap));
-            label = Ui.text(getContext(), "", 14, Ui.TEXT);
+            label = Ui.text(getContext(), "", 14, getColor(R.color.pebble_dark_ink));
             label.setMaxLines(2);
             label.setEllipsize(TextUtils.TruncateAt.END);
             label.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -443,7 +441,7 @@ public final class WearAppsActivity extends Activity {
             boolean favourite = pinned(app);
             badge.setVisibility(favourite ? VISIBLE : GONE);
             label.setText(app.label());
-            label.setTextColor(favourite ? Ui.ACCENT : Ui.TEXT);
+            label.setTextColor(favourite ? getColor(R.color.pebble_dark_primary) : getColor(R.color.pebble_dark_ink));
             setContentDescription(app.label());
             setStateDescription(favourite ? "Pinned" : null);
             setOnClickListener(v -> openApp(app));

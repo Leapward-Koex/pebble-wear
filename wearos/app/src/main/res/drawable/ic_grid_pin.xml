@@ -1,9 +1,9 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="18dp" android:height="18dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#BBF7D0" android:strokeWidth="1.6" android:strokeColor="#0B1112"
+    <path android:fillColor="@color/pebble_dark_primary" android:strokeWidth="1.6" android:strokeColor="@color/pebble_dark_background"
         android:pathData="M12,1a11,11 0,1 1,0 22a11,11 0,1 1,0 -22"/>
     <group android:pivotX="12" android:pivotY="12" android:rotation="34">
-        <path android:fillColor="#13291E"
+        <path android:fillColor="@color/pebble_dark_on_primary"
             android:pathData="M8.3,5H15.7V6.9L14.6,7.2V11L17,13V14H12.9L12.4,19.4H11.6L11.1,14H7V13L9.4,11V7.2L8.3,6.9Z"/>
     </group>
 </vector>

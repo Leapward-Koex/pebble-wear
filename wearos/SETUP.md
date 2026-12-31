@@ -49,7 +49,7 @@ a three-column grid by default. Scroll with a finger, crown or bezel.
 - Tap the sliders at the top of the grid or list for **Quick controls**.
   On supported Samsung watches, tap the circles next to the sliders for
   **Recent apps**. Holding the circles also opens **Quick controls**.
-- Hold an app icon to pin or unpin it. A small mint pin marks favourites. The
+- Hold an app icon to pin or unpin it. A pin marks favourites. The
   grid keeps your existing Pebble pins and adds new ones in the order you pin
   them. The complete alphabetical grid stays below the featured area.
 - The first six featured positions fill with pins, then apps you often launch

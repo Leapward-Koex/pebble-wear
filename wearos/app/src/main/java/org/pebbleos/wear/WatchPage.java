@@ -3,10 +3,9 @@ package org.pebbleos.wear;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
-import android.content.res.ColorStateList;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.view.Gravity;
@@ -22,19 +21,21 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import androidx.annotation.ColorRes;
 import org.pebbleos.bridge.ui.Ui;
 
 /** One scroll surface for Wear OS activities and full-screen prompts. */
 final class WatchPage extends ScrollView {
-    static final int SURFACE = 0xff192422;
-    static final int AMBER = 0xffffcd88;
-    private static final int ON_MINT = 0xff0b3525;
+    private final int lineColor;
+    private final int thumbColor;
     private final LinearLayout content;
     private final Paint indicator = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     WatchPage(Context context) {
         super(context);
-        setBackgroundColor(Color.BLACK);
+        setBackgroundColor(context.getColor(R.color.pebble_dark_background));
+        lineColor = context.getColor(R.color.pebble_dark_line);
+        thumbColor = context.getColor(R.color.pebble_orange);
         setVerticalScrollBarEnabled(false);
         setFillViewport(true);
         setFocusableInTouchMode(true);
@@ -64,9 +65,9 @@ final class WatchPage extends ScrollView {
         content.addView(view, params);
     }
 
-    private TextView label(String text, int size, int color, boolean medium) {
-        TextView view = medium ? Ui.title(getContext(), text, size) : Ui.text(getContext(), text, size, color);
-        view.setTextColor(color);
+    private TextView label(String text, int size, @ColorRes int color, boolean medium) {
+        int ink = getContext().getColor(color);
+        TextView view = medium ? Ui.title(getContext(), text, size, ink) : Ui.text(getContext(), text, size, ink);
         view.setFallbackLineSpacing(true);
         view.setLineSpacing(dp(1), 1);
         view.setGravity(Gravity.CENTER);
@@ -84,9 +85,10 @@ final class WatchPage extends ScrollView {
         if (drawableId != 0) {
             var layout = new LinearLayout.LayoutParams(dp(21), dp(21));
             layout.setMarginEnd(dp(6));
-            heading.addView(icon(drawableId, drawableId == R.drawable.watch_warning ? AMBER : Ui.ACCENT), layout);
+            int tint = drawableId == R.drawable.watch_warning ? R.color.pebble_warning : R.color.pebble_dark_primary;
+            heading.addView(icon(drawableId, tint), layout);
         }
-        var view = label(title, drawableId == 0 ? 19 : 17, Ui.TEXT, true);
+        var view = label(title, drawableId == 0 ? 19 : 17, R.color.pebble_dark_ink, true);
         view.setAccessibilityHeading(true);
         heading.addView(view, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         append(heading, 5);
@@ -94,30 +96,30 @@ final class WatchPage extends ScrollView {
     }
 
     void section(String text) {
-        var view = label(text, 13, Ui.ACCENT, true);
+        var view = label(text, 13, R.color.pebble_dark_primary, true);
         view.setAccessibilityHeading(true);
         view.setPadding(0, 0, 0, dp(2));
         append(view, 13);
     }
 
     void message(String text) {
-        note(text, Ui.MUTED);
+        note(text, R.color.pebble_dark_muted);
     }
 
     void warning(String text) {
-        note(text, AMBER);
+        note(text, R.color.pebble_warning);
     }
 
-    private void note(String text, int color) {
+    private void note(String text, @ColorRes int color) {
         var view = label(text, 14, color, false);
         view.setPadding(dp(7), 0, dp(7), dp(1));
         append(view, 5);
     }
 
-    private ImageView icon(int drawableId, int color) {
+    private ImageView icon(int drawableId, @ColorRes int color) {
         var image = new ImageView(getContext());
         image.setImageResource(drawableId);
-        image.setImageTintList(ColorStateList.valueOf(color));
+        image.setImageTintList(getContext().getColorStateList(color));
         image.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         return image;
     }
@@ -131,12 +133,18 @@ final class WatchPage extends ScrollView {
     }
 
     private Button makeButton(String label, boolean primary, Runnable action) {
-        Button button = Ui.button(getContext(), label, primary, action);
-        button.setTextColor(primary ? ON_MINT : Ui.TEXT);
+        var button = new Button(getContext());
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setTextSize(15);
+        button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        button.setTextColor(getContext().getColor(primary ? R.color.pebble_dark_on_primary : R.color.pebble_dark_primary));
+        button.setStateListAnimator(null);
+        button.setOnClickListener(v -> action.run());
         button.setMinHeight(dp(48));
         button.setMinimumHeight(dp(48));
         button.setPadding(dp(14), dp(9), dp(14), dp(9));
-        button.setBackground(background(primary));
+        button.setBackground(background(primary, !primary));
         return button;
     }
 
@@ -163,37 +171,38 @@ final class WatchPage extends ScrollView {
         content.addView(button, params);
     }
 
-    private RippleDrawable background(boolean primary) {
-        int ripple = primary ? 0x33000000 : 0x33ffffff;
-        return new RippleDrawable(ColorStateList.valueOf(ripple),
-                Ui.shape(primary ? Ui.ACCENT : SURFACE, primary ? 32 : 24, getContext()), null);
+    private RippleDrawable background(boolean primary, boolean outlined) {
+        var context = getContext();
+        int fill = context.getColor(primary ? R.color.pebble_dark_primary : R.color.pebble_dark_surface);
+        var shape = Ui.shape(fill, primary ? 32 : 24, context);
+        if (outlined) shape.setStroke(dp(1), lineColor);
+        return new RippleDrawable(context.getColorStateList(R.color.pebble_dark_ripple), shape, null);
     }
 
     void tip(int drawableId, String title, String detail) {
         var line = row(drawableId, title, detail, null);
         // Instructions are lighter than tappable rows and have no button shape.
-        line.setBackground(null);
         line.setMinimumHeight(0);
         line.setPaddingRelative(dp(9), dp(2), dp(6), dp(2));
     }
 
     View row(int drawableId, String title, String detail, Runnable action) {
-        return row(drawableId, title, detail, Ui.MUTED, action);
+        return row(drawableId, title, detail, R.color.pebble_dark_muted, action);
     }
 
-    View row(int drawableId, String title, String detail, int detailColor, Runnable action) {
+    View row(int drawableId, String title, String detail, @ColorRes int detailColor, Runnable action) {
         var row = new LinearLayout(getContext());
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(48));
         row.setPaddingRelative(dp(13), dp(8), dp(12), dp(8));
-        row.setBackground(background(false));
+        if (action != null) row.setBackground(background(false, false));
         if (drawableId != 0) {
             var params = new LinearLayout.LayoutParams(dp(20), dp(20));
             params.setMarginEnd(dp(9));
-            row.addView(icon(drawableId, Ui.ACCENT), params);
+            row.addView(icon(drawableId, action == null ? R.color.pebble_dark_primary : R.color.pebble_dark_ink), params);
         }
         var labels = Ui.column(getContext());
-        var name = label(title, 15, Ui.TEXT, true);
+        var name = label(title, 15, R.color.pebble_dark_ink, true);
         name.setGravity(Gravity.START);
         labels.addView(name);
         if (detail != null && !detail.isEmpty()) {
@@ -216,7 +225,7 @@ final class WatchPage extends ScrollView {
         var dialog = new Dialog(owner, R.style.PebbleTheme);
         dialog.setContentView(this);
         var window = dialog.getWindow();
-        window.setBackgroundDrawable(new ColorDrawable(Color.BLACK));
+        window.setBackgroundDrawable(new ColorDrawable(owner.getColor(R.color.pebble_dark_background)));
         window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         return dialog;
     }
@@ -249,9 +258,9 @@ final class WatchPage extends ScrollView {
         float inset = dp(3);
         float right = getWidth() - inset;
         float bottom = height - inset + offset;
-        indicator.setColor(0xff37443f);
+        indicator.setColor(lineColor);
         canvas.drawArc(inset, offset + inset, right, bottom, -21, 42, false, indicator);
-        indicator.setColor(Ui.ACCENT);
+        indicator.setColor(thumbColor);
         canvas.drawArc(inset, offset + inset, right, bottom, -21 + start * (42 - thumb), thumb, false, indicator);
     }
 }

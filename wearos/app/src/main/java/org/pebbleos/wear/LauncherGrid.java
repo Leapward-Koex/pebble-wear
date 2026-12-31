@@ -116,7 +116,7 @@ final class LauncherGrid extends BaseAdapter implements AbsListView.OnScrollList
             setGravity(Gravity.CENTER);
             setOrientation(HORIZONTAL);
             setWillNotDraw(false);
-            surface.setColor(WatchPage.SURFACE);
+            surface.setColor(activity.getColor(R.color.pebble_dark_surface));
             for (int column = 0; column < GridGeometry.COLUMNS; column++) {
                 addView(new Cell(), new LayoutParams(geometry.step, geometry.step));
             }
@@ -183,7 +183,7 @@ final class LauncherGrid extends BaseAdapter implements AbsListView.OnScrollList
             icon = new LauncherIcon(activity);
             var circle = new GradientDrawable();
             circle.setShape(GradientDrawable.OVAL);
-            circle.setColor(0xff222329);
+            circle.setColor(activity.getColor(R.color.pebble_dark_surface));
             icon.setBackground(circle);
             icon.setClipToOutline(true);
             addView(icon, new LayoutParams(geometry.icon, geometry.icon, Gravity.CENTER));

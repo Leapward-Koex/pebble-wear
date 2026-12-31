@@ -16,7 +16,6 @@ import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.fragment.app.FragmentActivity;
-import org.pebbleos.bridge.ui.Ui;
 import java.io.IOException;
 
 /** The watch owns Android permission prompts and retains a way out of a failed guest boot. */
@@ -66,18 +65,18 @@ public final class WatchAccessActivity extends FragmentActivity {
         } else {
             boolean enabled = getSystemService(NotificationManager.class).areNotificationsEnabled();
             page.row(R.drawable.watch_notifications, "Notifications", enabled ? "Allowed" : "Off in settings",
-                    enabled ? Ui.ACCENT : WatchPage.AMBER, () -> open(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    enabled ? R.color.pebble_success : R.color.pebble_warning, () -> open(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                             .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())));
         }
         permission(R.drawable.watch_mic, "Microphone", "Allow voice input", Manifest.permission.RECORD_AUDIO);
         if (Build.VERSION.SDK_INT >= 31) {
             boolean exact = getSystemService(AlarmManager.class).canScheduleExactAlarms();
             page.row(R.drawable.watch_alarm, "Alarms", exact ? "Precise" : "May be late",
-                    exact ? Ui.ACCENT : WatchPage.AMBER, () -> open(appIntent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)));
+                    exact ? R.color.pebble_success : R.color.pebble_warning, () -> open(appIntent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)));
         }
         boolean unrestricted = getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());
         page.row(R.drawable.watch_battery, "Battery", unrestricted ? "Unrestricted" : "Optimized",
-                unrestricted ? Ui.ACCENT : Ui.MUTED, () -> open(unrestricted
+                unrestricted ? R.color.pebble_success : R.color.pebble_dark_muted, () -> open(unrestricted
                         ? new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                         : appIntent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)));
 
@@ -96,10 +95,10 @@ public final class WatchAccessActivity extends FragmentActivity {
 
     private void permission(int icon, String label, String action, String permission) {
         if (granted(permission)) {
-            page.row(icon, label, "Allowed", Ui.ACCENT, this::appSettings);
+            page.row(icon, label, "Allowed", R.color.pebble_success, this::appSettings);
         } else if (WatchPermissions.denied(this, permission)
                 && !shouldShowRequestPermissionRationale(permission)) {
-            page.row(icon, label, "Enable in settings", WatchPage.AMBER, this::appSettings);
+            page.row(icon, label, "Enable in settings", R.color.pebble_warning, this::appSettings);
         } else {
             page.row(icon, label, action, () -> requestPermissions(new String[]{permission}, REQUEST_ACCESS));
         }

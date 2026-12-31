@@ -1,16 +1,16 @@
 <resources>
-    <color name="pebble_paper">#141517</color>
-    <color name="pebble_ink">#FAFAF6</color>
-    <color name="pebble_muted">#B9BDC3</color>
-    <color name="pebble_line">#383A3D</color>
-    <color name="pebble_surface">#212326</color>
-    <color name="pebble_forest">#FFAB8C</color>
-    <color name="pebble_on_primary">#381203</color>
-    <color name="pebble_mint">#542811</color>
-    <color name="pebble_lime">#FF864D</color>
+    <color name="pebble_paper">@color/pebble_dark_background</color>
+    <color name="pebble_ink">@color/pebble_dark_ink</color>
+    <color name="pebble_muted">@color/pebble_dark_muted</color>
+    <color name="pebble_line">@color/pebble_dark_line</color>
+    <color name="pebble_surface">@color/pebble_dark_surface</color>
+    <color name="pebble_forest">@color/pebble_dark_primary</color>
+    <color name="pebble_on_primary">@color/pebble_dark_on_primary</color>
+    <color name="pebble_mint">@color/pebble_dark_selected</color>
+    <color name="pebble_lime">@color/pebble_orange</color>
     <color name="pebble_hero">#25282D</color>
     <color name="pebble_hero_detail">#D4D8DC</color>
     <color name="pebble_hero_ink">#FFFFFF</color>
     <color name="pebble_on_lime">#251307</color>
-    <color name="pebble_ripple">#33FFC599</color>
+    <color name="pebble_ripple">@color/pebble_dark_ripple</color>
 </resources>
