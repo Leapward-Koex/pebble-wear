@@ -2,15 +2,15 @@ package org.pebbleos.phone
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import com.google.android.gms.wearable.DataMap
 import com.google.android.gms.wearable.Wearable
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -91,23 +91,28 @@ internal data class WatchUpdateState(
         }
 }
 
-internal class WatchUpdater(private val application: Application) : AndroidViewModel(application) {
-    val backups = PhoneBackups(application, viewModelScope)
+// The service and any recreated companion screens must see the same transfer and backup state.
+internal class PhoneApplication : Application() {
+    val watchUpdater by lazy { WatchUpdater(this) }
+}
+
+internal class WatchUpdater(private val application: Application) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val backups = PhoneBackups(application, scope)
     private val current = MutableStateFlow(WatchUpdateState())
     val state = current.asStateFlow()
     private var selected: String? = null
     private var payload: WatchPayload? = null
     private var visible = false
     private var check: Job? = null
-    private var transfer: Job? = null
-    private var connection: WatchUpdateTransfer? = null
+    val transfer = WatchUpdateTask(current)
     private var verifyUntil = 0L
 
     fun select(node: String?) {
         backups.select(node)
         if (selected != node) {
             check?.cancel()
-            cancel()
+            transfer.cancel()
             selected = node
             verifyUntil = 0L
             current.value = WatchUpdateState(saving = current.value.saving, saveNotice = current.value.saveNotice)
@@ -118,7 +123,7 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
         select(node)
         visible = true
         if ((showStatus || current.value.awaitingApproval) && check?.isActive != true) {
-            refresh()
+            refresh(onOpen = true)
         }
     }
 
@@ -132,7 +137,7 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
             return
         }
         current.value = current.value.copy(saving = true, saveNotice = "")
-        viewModelScope.launch {
+        scope.launch {
             val notice = try {
                 withContext(Dispatchers.IO) {
                     val bundle = WatchPayload.read(application) ?: throw IOException("No watch APK")
@@ -151,13 +156,13 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
         }
     }
 
-    fun refresh(review: Boolean = false) {
+    fun refresh(review: Boolean = false, onOpen: Boolean = false) {
         val node = selected
-        if (!visible || transfer?.isActive == true) {
+        if (!visible || current.value.progress != null) {
             return
         }
         check?.cancel()
-        check = viewModelScope.launch {
+        check = scope.launch {
             current.value = current.value.copy(checking = true)
             if (payload == null) {
                 payload = withContext(Dispatchers.IO) {
@@ -198,6 +203,8 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
                         notice = when {
                             staged && command == WatchOptions.REVIEW_UPDATE -> "Wake your watch and open Pebble Full to review the update."
                             staged -> "Update transferred. Confirm installation on your watch."
+                            // Keep the reason for a failed background transfer visible when returning.
+                            onOpen && installed == current.value.installed && !current.value.awaitingApproval -> current.value.notice
                             interrupted -> "The transfer was interrupted. Tap Resume update to continue."
                             else -> ""
                         }
@@ -225,71 +232,35 @@ internal class WatchUpdater(private val application: Application) : AndroidViewM
         verifyUntil = SystemClock.elapsedRealtime() + 120_000L
     }
 
-    fun send() {
-        val node = selected ?: return
-        val bundle = payload ?: return
-        if (!visible || !current.value.canSend || transfer?.isActive == true) {
-            return
-        }
+    fun send(): Boolean {
+        val node = selected ?: return false
+        val bundle = payload ?: return false
+        if (!visible || !current.value.canSend) return false
         if (backups.state.value.busy) {
             current.value = current.value.copy(notice = "Wait for the backup operation to finish.")
-            return
+            return false
         }
         val protect = backups.state.value.automatic && current.value.options?.getInt(BackupWire.SCHEMA) == BackupWire.VERSION
         check?.cancel()
-        current.value = current.value.copy(progress = 0, backingUp = protect, interrupted = false, notice = "")
-        transfer = viewModelScope.launch {
-            try {
-                if (protect) {
-                    try {
-                        backups.beforeUpdate(node) { percent ->
-                            current.value = current.value.copy(progress = percent)
-                        }
-                    } catch (_: Exception) {
-                        currentCoroutineContext().ensureActive()
-                        current.value = current.value.copy(progress = null, backingUp = false,
-                            notice = "Backup failed. No update was sent. Retry with Pebble open, or turn off automatic backups in Backup & restore.")
-                        return@launch
-                    }
-                    currentCoroutineContext().ensureActive()
-                    current.value = current.value.copy(progress = 0, backingUp = false)
-                }
-                val sender = WatchUpdateTransfer(application)
-                connection = sender
-                val message = sender.send(node, bundle) { percent ->
-                    current.value = current.value.copy(progress = percent)
-                }
-                current.value = current.value.copy(progress = null, awaitingApproval = true, notice = message)
-                beginVerification()
-                transfer = null
-                refresh()
-            } catch (timeout: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                interrupted("Transfer timed out.")
-            } catch (error: Exception) {
-                currentCoroutineContext().ensureActive()
-                interrupted((error as? IOException)?.message ?: "The connection was interrupted.")
-            } finally {
-                connection = null
-            }
+        transfer.prepare(protect, { progress -> backups.beforeUpdate(node, progress) }) { progress ->
+            WatchUpdateTransfer(application).send(node, bundle, progress)
+        }
+        return try {
+            checkNotNull(application.startForegroundService(Intent(application, WatchUpdateService::class.java)))
+            true
+        } catch (error: RuntimeException) {
+            android.util.Log.w("WatchUpdate", "Could not start update service", error)
+            transfer.startFailed()
+            false
         }
     }
 
-    private fun interrupted(reason: String) {
-        current.value = current.value.copy(progress = null, interrupted = true,
-            notice = "$reason Reconnect to resume from the last saved byte.")
-    }
-
-    fun cancel() {
-        connection?.close()
-        transfer?.cancel()
-        if (current.value.progress != null) {
-            current.value = current.value.copy(progress = null, backingUp = false, notice = "Transfer cancelled. Tap Update watch to resume.")
+    suspend fun runTransfer() {
+        if (transfer.run()) {
+            beginVerification()
+            refresh()
         }
     }
 
-    override fun onCleared() {
-        connection?.close()
-        super.onCleared()
-    }
+    fun cancel() = transfer.cancel()
 }

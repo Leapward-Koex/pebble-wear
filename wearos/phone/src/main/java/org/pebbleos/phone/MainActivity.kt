@@ -10,6 +10,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.edit
 import androidx.core.view.doOnLayout
 import androidx.fragment.app.FragmentActivity
 import androidx.health.connect.client.HealthConnectClient
@@ -78,7 +79,10 @@ class MainActivity : FragmentActivity() {
     private var settingsNotice: TextView? = null
     private var settingsRefresh: View? = null
     private var settingsProgress: ProgressBar? = null
-    private val watchUpdater by lazy { ViewModelProvider(this)[WatchUpdater::class.java] }
+    private val watchUpdater by lazy { (application as PhoneApplication).watchUpdater }
+    private val updateNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        // Android can run the foreground transfer even when notifications are declined.
+    }
     private lateinit var backupScreen: BackupScreen
     private var updateObserver: Job? = null
     private var updateBanner: TextView? = null
@@ -189,6 +193,11 @@ class MainActivity : FragmentActivity() {
             pairingObserver?.cancel()
             pairingObserver = null
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getStringExtra("page") == "Update") navigate("Update")
     }
 
     override fun onResume() {
@@ -1362,6 +1371,21 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun sendUpdate() {
+        if (settingsModel.state.value.unsent) {
+            report("Finish saving watch settings before updating.")
+            return
+        }
+        if (!watchUpdater.send()) return
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !prefs.getBoolean("askedUpdateNotifications", false)
+        ) {
+            prefs.edit { putBoolean("askedUpdateNotifications", true) }
+            updateNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     private fun watchUpdate() {
         val state = watchUpdater.state.value
         if (!prefs.contains("watch")) {
@@ -1408,7 +1432,7 @@ class MainActivity : FragmentActivity() {
                 add(body, progressLabel, 6)
                 add(body, progressBar, 12)
                 showUpdateProgress(state.progress)
-                copy("Keep both devices nearby. You can use other pages while the update transfers.")
+                copy("Keep both devices nearby. You can use other apps while the update transfers.")
                 action("Cancel transfer", false, watchUpdater::cancel)
                 return
             }
@@ -1428,13 +1452,7 @@ class MainActivity : FragmentActivity() {
                 } else if (watchUpdater.backups.state.value.automatic) {
                     copy("A verified backup will be saved on this phone before the update is sent.")
                 }
-                action(if (state.interrupted) "Resume update" else "Update watch", true) {
-                    if (settingsModel.state.value.unsent) {
-                        report("Finish saving watch settings before updating.")
-                    } else {
-                        watchUpdater.send()
-                    }
-                }
+                action(if (state.interrupted) "Resume update" else "Update watch", true, ::sendUpdate)
             }
             else -> copy("This phone app doesn’t include a watch update. Install a version that includes the watch APK.")
         }
