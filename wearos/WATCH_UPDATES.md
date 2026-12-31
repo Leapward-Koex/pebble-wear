@@ -11,10 +11,17 @@ If you already selected a watch running a build older than 21, open
 tap **Save watch APK** and sideload the file once.
 
 1. Install a newer bundled phone APK over the current phone app.
-2. On the **Watch** tab, tap **Update available** under **Watch status**. You can also open **Settings → Watch update**. Check the installed and bundled versions and tap **Update watch**. Keep the devices nearby. You can navigate between pages in the companion while sending the update. Tap the progress banner to return, or use **Cancel transfer** to stop. If interrupted, tap **Resume update**.
+2. On the **Watch** tab, tap **Update available** under **Watch status**. You can also open **Settings → Watch update**. Check the installed and bundled versions and tap **Update watch**. Keep the devices nearby. You can switch to other phone apps during the automatic backup and transfer. Tap the ongoing notification or the in-app progress banner to return. Use **Cancel transfer** to stop.
 3. Open the watch app or tap its update notification. If you chose **Later**, open **Wear OS apps → Quick controls → Watch update** on the watch. **Show on watch** on the phone also requests the prompt again.
 4. If prompted, allow installations from Pebble Full or Pebble Preview on the watch, then return to the app. Tap **Install update** and confirm in the system installer.
 5. The **Watch** tab shows the installed build, available update, Wear OS connection and emulator status. The phone checks for installation for up to two minutes while open. Tap **Check again** on the update page if needed. If the watch firmware does not provide the permission screen or installer, sideload the matching standalone watch APK.
+
+On Android 13 or later, allow notifications when prompted to see progress in
+the notification panel. If you decline, the transfer still runs and you can
+check progress in the companion. The phone's foreground service stops when
+the watch confirms receipt, the transfer fails, or you cancel. If the devices
+disconnect or Android stops the app, reopen **Watch update** and tap **Resume
+update** or **Update watch**. The watch can resume a matching partial download.
 
 The transfer uses the Wear Data Layer independently of the phone relay. The watch checks the length, SHA-256, package name, watch feature, activity, current signing certificates and strictly increasing version before installation. A successful transfer means the update is waiting for approval. Installation is confirmed by checking the running watch version.
 
