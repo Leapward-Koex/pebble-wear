@@ -2,14 +2,25 @@ package org.pebbleos.wear;
 
 import org.pebbleos.bridge.Wire;
 
-/** The relay's two IO threads grant time. Only a successfully forwarded ACK can give it back. */
+/** The relay grants ordinary phone time first, then releases only confirmed, isolated work. */
 final class PhoneLease {
     private static final int SPP = 1, APP_MESSAGE = 48, PUSH = 1, ACK = 0xff;
     private static final long FIRST_MS = 350, FOLLOW_UP_MS = 200;
+    private static final long MUSIC_MS = 350;
 
     // Identity distinguishes simultaneous writes and re-use of the one-byte transaction ID.
     record Reply(long originalDeadline, Object relay, boolean followUp, long floor) {}
 
+    // Unlike AppMessages, music state updates have no transaction ID or reply.
+    // The token identifies the exact write without keeping a copy of any metadata.
+    static final class MusicWrite {
+        private final Object relay;
+        private boolean written, shortened;
+
+        private MusicWrite(Object relay) { this.relay = relay; }
+    }
+
+    private MusicWrite music;
     private volatile long until;
     private long floor;
     private Object source, completedRelay;
@@ -18,6 +29,36 @@ final class PhoneLease {
     private Reply forwarding;
 
     long until() { return until; }
+
+    synchronized MusicWrite incoming(long now, Object relay, Wire.Frame frame, boolean trackedPush,
+                                     boolean adaptive, boolean ready, boolean parked, boolean idleWatchface) {
+        // Only a fresh wake or a sequence containing exclusively music is eligible.
+        // A second update before resume supersedes the first provisional allowance.
+        boolean isolated = parked && now >= until;
+        boolean continuing = music != null && music.written && music.relay == relay && now < until;
+        boolean candidate = adaptive && ready && idleWatchface && relay != null && !trackedPush
+                && (isolated || continuing) && MusicUpdate.isState(frame);
+        frame(now, trackedPush ? relay : null, true, frame, adaptive, ready, parked, idleWatchface);
+        if (!candidate) return null;
+        music = new MusicWrite(relay);
+        return music;
+    }
+
+    synchronized boolean musicWritten(MusicWrite write) {
+        if (write == null || write != music || write.written) return false;
+        write.written = true;
+        return true;
+    }
+
+    /** Run after either the successful socket write or the guest's running callback. */
+    synchronized boolean shortenMusic(long now, boolean running) {
+        if (!running || music == null || !music.written || music.shortened || now + MUSIC_MS >= until) {
+            return false;
+        }
+        until = now + MUSIC_MS;
+        music.shortened = true;
+        return true;
+    }
 
     /** Every frame initially gets the usual budget, including the ACK while its write may block. */
     synchronized Reply frame(long now, Object relay, boolean incoming, Wire.Frame frame,
@@ -59,6 +100,7 @@ final class PhoneLease {
     }
 
     synchronized void cancelMatch() {
+        music = null;
         source = null;
         completedRelay = null;
         forwarding = null;

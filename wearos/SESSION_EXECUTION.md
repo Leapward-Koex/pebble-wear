@@ -101,6 +101,15 @@ This also works when the phone waits for a reply before sending the next
 update. Earlier grace periods still apply. A failed write or an ambiguous
 reply keeps the normal deadline. Other work has independent deadlines.
 
+Music updates on SPP 32 have no delivery acknowledgement. When a track,
+playback state, volume or player update wakes an idle watchface, the relay
+forwards it immediately and starts with the usual 1,500 ms. The watch can
+shorten the remaining wait to 350 ms once the socket write succeeds and
+QEMU reports that it is running. Further music updates on the same connection
+get 350 ms from the last successful write while QEMU is running. An incomplete
+write, unknown message, playback control or other phone traffic keeps the
+ordinary timing. The relay does not filter or delay music updates.
+
 Alarms and snoozes retain a 30-second window until Pebble confirms dismissal
 or snooze. Acknowledgement leaves up to one second to finish. Overlapping
 alerts, worker deadlines, transfers and interactive sessions keep their own
@@ -133,6 +142,11 @@ each reply may show zero batches and still benefit from shorter waits.
 Compare **mean … ms running per confirmed wake** on the incoming AppMessage
 line, total time running outside active use and QEMU CPU time. Keep the face,
 location mode and phone connection the same. The wake count may stay the same.
+
+When the relay sees music traffic, **Music · Shortened waits** counts how
+often the watch reduced the phone deadline. Several updates can share one
+wake. Compare the mean running time on **Incoming SPP 32 (Music)** with
+similar playback activity between tests.
 
 The test does not poll the watch, hold a wake lock or change sleep settings.
 The watch limits events to the 10-minute window even if retrieval is late.

@@ -10,7 +10,7 @@ import static org.pebbleos.bridge.UsageTotals.Metric.*;
 public final class PhoneWakeTrace {
     public static final long WINDOW_MS = DiagnosticWire.PHONE_WAKE_MS;
     private static final int MAX_SOURCES = 20;
-    private static final int APP_MESSAGE = 48;
+    private static final int MUSIC = 32, APP_MESSAGE = 48;
     private static final int PROTOCOL = 0x10000, INCOMPLETE = 0x20000;
 
     private static final class Source {
@@ -61,7 +61,8 @@ public final class PhoneWakeTrace {
     private final long start;
     private long time, poweredMs, incomingFrames, outgoingFrames;
     private long shortenedWaits, shortenedAfterFollowUp, batches, queuedPushes;
-    private boolean powered, parked, sawAppMessage;
+    private long shortenedMusicWaits;
+    private boolean powered, parked, sawAppMessage, sawMusic;
     private final Source phone = new Source("Phone");
     private final Source open = new Source("Channel setup"), close = new Source("Channel close");
     private final Source install = new Source("PBW install");
@@ -134,6 +135,10 @@ public final class PhoneWakeTrace {
         if (followUp) shortenedAfterFollowUp++;
     }
 
+    public void shortenedMusic(long now) {
+        if (accept(now) && sawMusic) shortenedMusicWaits++;
+    }
+
     private void event(Source source) {
         latest = source;
         source.event(time - start);
@@ -151,6 +156,7 @@ public final class PhoneWakeTrace {
                     ? unsigned16(data, 2) : INCOMPLETE;
         }
         if (id == APP_MESSAGE) sawAppMessage = true;
+        if (id == MUSIC) sawMusic = true;
         int key = incoming ? id : ~id;
         Source source = sources.get(key);
         if (source == null) {
@@ -175,7 +181,7 @@ public final class PhoneWakeTrace {
         return "SPP " + id + switch (id) {
             case 11 -> " (Clock)";
             case 16, 17 -> " (Version)";
-            case 32 -> " (Music)";
+            case MUSIC -> " (Music)";
             case 33 -> " (Phone)";
             case APP_MESSAGE -> " (AppMessage)";
             case 52 -> " (App state)";
@@ -261,6 +267,7 @@ public final class PhoneWakeTrace {
                     .append("\nAppMessage · Batches ").append(batches)
                     .append(" · Queued follow-ups ").append(queuedPushes);
         }
+        if (sawMusic) out.append("\nMusic · Shortened waits ").append(shortenedMusicWaits);
         open.append(out, "Attempts");
         close.append(out, "Events");
         if (install.events > 0) install.append(out, "Requests");

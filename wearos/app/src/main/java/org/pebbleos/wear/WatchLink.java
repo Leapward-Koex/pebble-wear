@@ -398,7 +398,7 @@ public final class WatchLink extends WearableListenerService {
             int token = ThreadLocalRandom.current().nextInt(65536);
             Wire.Frame demo = PebbleNotifications.demo(token);
             runtime.recordPhoneFrame(true, demo);
-            runtime.grantPhoneTime(null, true, demo);
+            runtime.grantIncomingTime(null, demo, false);
             new Wire.Frame(3, new byte[]{1}).write(output);
             try {
                 if (!vibrate) runtime.mutedNotification();

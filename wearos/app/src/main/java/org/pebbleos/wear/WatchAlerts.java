@@ -46,8 +46,10 @@ final class WatchAlerts implements AlertSession.Port, AutoCloseable {
     private final Runnable batchTimeout = this::checkBatch;
     private final AppMessageBatch batch = new AppMessageBatch(new AppMessageBatch.Port() {
         @Override public void send(Wire.Frame frame, boolean tracked) throws IOException {
-            runtime.grantPhoneTime(tracked ? WatchAlerts.this : null, true, frame);
+            PhoneLease.MusicWrite music = runtime.grantIncomingTime(
+                    foreground ? null : WatchAlerts.this, frame, tracked);
             SppStream.write(frame, firmware);
+            if (music != null) runtime.musicWritten(music);
         }
 
         @Override public void queued(boolean firstInBatch) {
@@ -152,7 +154,7 @@ final class WatchAlerts implements AlertSession.Port, AutoCloseable {
     void fromWatch(Wire.Frame frame) throws IOException {
         if (active != this) return;
         runtime.recordPhoneFrame(false, frame);
-        PhoneLease.Reply reply = runtime.grantPhoneTime(this, false, frame);
+        PhoneLease.Reply reply = runtime.grantOutgoingTime(this, frame);
         session.fromWatch(frame);
         // The guest has consumed the previous PUSH and its real response is now on the wire.
         if (PhoneLease.isAppMessage(frame)) {

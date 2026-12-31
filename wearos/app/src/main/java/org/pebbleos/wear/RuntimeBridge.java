@@ -275,6 +275,7 @@ final class RuntimeBridge {
                                     MotionDiagnostics.interrupt();
                                 }
                                 PassiveDiagnostics.engine(running, sleeping);
+                                if (running && !sleeping) finishMusicIfReady();
                                 if (running && !sleeping && warmResumeStarted >= 0) {
                                     lastWarmResumeMs = SystemClock.elapsedRealtime() - warmResumeStarted;
                                     PassiveDiagnostics.resumeLatency(lastWarmResumeMs);
@@ -746,8 +747,28 @@ final class RuntimeBridge {
         PassiveDiagnostics.phoneFrame(incoming, frame, !desiredActive);
     }
 
-    PhoneLease.Reply grantPhoneTime(Object relay, boolean incoming, Wire.Frame frame) {
-        PhoneLease.Reply reply = phoneLease.frame(SystemClock.elapsedRealtime(), relay, incoming, frame,
+    PhoneLease.MusicWrite grantIncomingTime(Object relay, Wire.Frame frame, boolean trackedPush) {
+        PhoneLease.MusicWrite write = phoneLease.incoming(SystemClock.elapsedRealtime(), relay, frame,
+                trackedPush, adaptiveSleep, ready, parked, backgroundWatchface());
+        scheduleLeaseUpdate();
+        return write;
+    }
+
+    void musicWritten(PhoneLease.MusicWrite write) {
+        if (phoneLease.musicWritten(write)) onMain(this::finishMusicIfReady);
+    }
+
+    private void finishMusicIfReady() {
+        // The guest may resume before the socket write finishes or vice versa.
+        boolean running = desiredActive && !parked && backgroundWatchface();
+        if (phoneLease.shortenMusic(SystemClock.elapsedRealtime(), running)) {
+            PassiveDiagnostics.shortenedMusic();
+            updatePower();
+        }
+    }
+
+    PhoneLease.Reply grantOutgoingTime(Object relay, Wire.Frame frame) {
+        PhoneLease.Reply reply = phoneLease.frame(SystemClock.elapsedRealtime(), relay, false, frame,
                 adaptiveSleep, ready, parked, backgroundWatchface());
         scheduleLeaseUpdate();
         return reply;
@@ -805,7 +826,7 @@ final class RuntimeBridge {
         long now=SystemClock.elapsedRealtime();
         scopedLeases.values().removeIf(until->until<=now);
         long until = Math.max(Math.max(leaseUntil, installUntil), Math.max(bootUntil, sleepPolicy.alarmUntil()));
-        // A phone ACK can only release phone time. Include generic requests still queued for main.
+        // Shorter phone waits only release phone time. Include generic requests still queued for main.
         until = Math.max(until, Math.max(phoneLease.until(), incomingLease.get()));
         for(long deadline:scopedLeases.values()) until=Math.max(until,deadline);
         long remaining=until-now;

@@ -104,6 +104,12 @@ final class PassiveDiagnostics {
         if (trace != null) trace.shortenedAppMessage(now, followUp);
     }
 
+    static synchronized void shortenedMusic() {
+        long now = SystemClock.elapsedRealtime();
+        PhoneWakeTrace trace = phoneTest.active(now);
+        if (trace != null) trace.shortenedMusic(now);
+    }
+
     enum LinkEvent { SETUP, CLOSE, INSTALL }
 
     static synchronized void link(LinkEvent event, boolean waking) {

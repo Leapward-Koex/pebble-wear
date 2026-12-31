@@ -33,6 +33,102 @@ public final class PhoneLeaseTest {
         return lease.frame(now, relay, false, frame, true, true, false, false);
     }
 
+    private static Frame volume() {
+        return new Frame(1, new byte[]{0, 2, 0, 32, 0x12, 50});
+    }
+
+    private PhoneLease.MusicWrite music(long now, boolean parked) {
+        return lease.incoming(now, relay, volume(), false, true, true, parked, true);
+    }
+
+    @Test public void musicWaitsForBothTheSocketWriteAndResumeInEitherOrder() {
+        var first = music(0, true);
+        assertTrue(lease.musicWritten(first));
+        assertFalse(lease.shortenMusic(30, false));
+        assertEquals(1500, lease.until());
+        assertTrue(lease.shortenMusic(100, true));
+        assertEquals(450, lease.until());
+        assertFalse(lease.musicWritten(first));
+        assertFalse(lease.shortenMusic(120, true));
+        assertEquals(450, lease.until());
+
+        var second = music(2000, true);
+        assertFalse(lease.shortenMusic(2050, true));
+        assertEquals(3500, lease.until());
+        assertTrue(lease.musicWritten(second));
+        assertTrue(lease.shortenMusic(2080, true));
+        assertEquals(2430, lease.until());
+    }
+
+    @Test public void musicBurstGivesTheLastWriteItsOwnGracePeriod() {
+        var first = music(0, true);
+        assertTrue(lease.musicWritten(first));
+        var second = music(20, true);
+        assertFalse(lease.musicWritten(first));
+        assertFalse(lease.shortenMusic(25, true));
+        assertEquals(1520, lease.until());
+        assertTrue(lease.musicWritten(second));
+        assertTrue(lease.shortenMusic(100, true));
+        assertEquals(450, lease.until());
+        var third = music(190, false);
+        assertEquals(1090, lease.until());
+        assertTrue(lease.musicWritten(third));
+        assertTrue(lease.shortenMusic(198, true));
+        assertEquals(548, lease.until());
+    }
+
+    @Test public void failedDisconnectedAndLateMusicWritesKeepTheOriginalDeadline() {
+        var failed = music(0, true);
+        lease.cancelMatch();
+        assertFalse(lease.musicWritten(failed));
+        assertFalse(lease.shortenMusic(100, true));
+        assertEquals(1500, lease.until());
+        var late = music(2000, true);
+        assertTrue(lease.musicWritten(late));
+        assertFalse(lease.shortenMusic(3200, true));
+        assertFalse(lease.shortenMusic(3600, true));
+        assertEquals(3500, lease.until());
+        var current = music(4000, true);
+        assertFalse(lease.musicWritten(failed));
+        assertTrue(lease.musicWritten(current));
+        lease.cancelMatch();
+        assertFalse(lease.shortenMusic(4100, true));
+        assertEquals(5500, lease.until());
+    }
+
+    @Test public void onlyIsolatedMusicOnAnIdleReadyWatchfaceCanStartShortening() {
+        assertNull(lease.incoming(0, relay, volume(), false, false, true, true, true));
+        assertNull(lease.incoming(2000, relay, volume(), false, true, false, true, true));
+        assertNull(lease.incoming(4000, relay, volume(), false, true, true, true, false));
+        assertNull(lease.incoming(6000, null, volume(), false, true, true, true, true));
+        assertNull(music(8000, false));
+        assertEquals(8900, lease.until());
+        assertNull(music(8100, true));
+        assertEquals(9600, lease.until());
+        assertTrue(lease.musicWritten(music(10000, true)));
+        assertNull(lease.incoming(10100, new Object(), volume(), false, true, true, false, true));
+        assertFalse(lease.shortenMusic(10200, true));
+        assertEquals(11500, lease.until());
+    }
+
+    @Test public void watchControlsAndUnrelatedUpdatesCancelPendingMusic() {
+        assertTrue(lease.musicWritten(music(0, true)));
+        assertNull(reply(50, new Frame(1, new byte[]{0, 1, 0, 32, 3})));
+        assertFalse(lease.shortenMusic(100, true));
+        assertEquals(1500, lease.until());
+        assertTrue(lease.musicWritten(music(2000, true)));
+        assertNull(lease.incoming(2050, relay, push(4), true, true, true, false, true));
+        assertFalse(lease.shortenMusic(2060, true));
+        assertNull(reply(2100, ack(4)));
+        assertEquals(3500, lease.until());
+        assertNull(lease.incoming(4000, relay, push(5), true, true, true, true, true));
+        var pending = reply(4080, ack(5));
+        assertNotNull(pending);
+        assertNull(music(4090, false));
+        assertFalse(lease.forwarded(4100, pending));
+        assertEquals(5500, lease.until());
+    }
+
     @Test public void isolatedPushKeepsFullBudgetUntilMatchingAckWasForwarded() {
         for (int id : new int[]{0, 128, 255}) {
             long start = 5_000_000_000L + id * 10_000L;

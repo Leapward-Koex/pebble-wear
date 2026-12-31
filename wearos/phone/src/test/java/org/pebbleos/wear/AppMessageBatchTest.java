@@ -45,7 +45,7 @@ public final class AppMessageBatchTest {
 
         @Override public void send(Frame frame, boolean tracked) {
             events.add(frame);
-            lease.frame(now, tracked ? this : null, true, frame, true, true, now == START, true);
+            assertNull(lease.incoming(now, this, frame, tracked, true, true, now == START, true));
         }
 
         @Override public void queued(boolean firstInBatch) {

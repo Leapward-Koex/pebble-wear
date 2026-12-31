@@ -108,6 +108,41 @@ public final class PhoneWakeTraceTest {
                 + " · 9–11 s event gaps 0/1 · mean 400 ms running per confirmed wake"));
     }
 
+    @Test public void showsZeroOnlyAfterObservingACompleteMusicFrame() {
+        var trace = parked();
+        trace.frame(1, true, new Wire.Frame(32, new byte[0]));
+        trace.frame(2, true, new Wire.Frame(1, new byte[]{0, 1, 0, 32}));
+        trace.shortenedMusic(3);
+        assertFalse(trace.report().contains("Music · Shortened waits"));
+        trace.frame(4, false, spp(32));
+        String report = trace.report();
+        assertTrue(report, report.contains("Music · Shortened waits 0\n"));
+        assertTrue(report, report.contains("Outgoing SPP 32 (Music) · Frames 1 · Wakes 0"));
+    }
+
+    @Test public void clipsMusicWaitsWithoutChangingWakeAttributionOrRetainingTrackDetails() {
+        var trace = parked();
+        long end = PhoneWakeTrace.WINDOW_MS;
+        byte[] track = "private-track-name".getBytes(StandardCharsets.UTF_8);
+        byte[] frame = ByteBuffer.allocate(4 + track.length).putShort((short) track.length)
+                .putShort((short) 32).put(track).array();
+        trace.frame(end - 400, true, new Wire.Frame(1, frame));
+        confirm(trace, end - 400);
+        trace.shortenedMusic(end - 300);
+        trace.frame(end - 200, true, spp(48));
+        trace.frame(end - 100, true, spp(32));
+        trace.shortenedMusic(end - 1);
+        trace.shortenedMusic(end);
+        trace.shortenedMusic(end + 1);
+        String report = trace.report();
+        assertTrue(report, report.contains("Music · Shortened waits 2\n"));
+        assertTrue(report, report.contains("AppMessage · Shortened waits 0"));
+        assertTrue(report, report.contains("Phone 1 · Interactive 0"));
+        assertTrue(report, report.contains("Incoming SPP 32 (Music) · Frames 2 · Wakes 1 · 400 ms"));
+        assertTrue(report, report.contains("Incoming SPP 48 (AppMessage) · Frames 1 · Wakes 0"));
+        assertFalse(report, report.contains("private-track-name"));
+    }
+
     @Test public void keepsFirstTriggerAndAccountsForRunningTimeUntilParkOrEngineLoss() {
         var trace = parked();
         trace.channel(10);
