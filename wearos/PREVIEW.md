@@ -1,8 +1,15 @@
 # Pebble Preview builds
 
+**[Download Pebble Preview](https://github.com/Leapward-Koex/pebble-wear/releases/download/preview/Pebble-Preview.apk)** from the
+[rolling prerelease](https://github.com/Leapward-Koex/pebble-wear/releases/tag/preview).
+Install the APK on your phone, then open **Settings → Watch update** to
+install the bundled watch app. The download link stays the same across
+updates and works without a GitHub account.
+
 [Pebble Preview](../.github/workflows/preview.yml) runs on pushes to any
 branch that change `wearos/`, `tools/wearos/`, the firmware patch or the
-workflow itself. A newer push supersedes a running build on the same branch.
+workflow itself. On `main`, the current run finishes before the next starts.
+On other branches, a newer push supersedes a running build on the same branch.
 Signing runs only for branch pushes in `Leapward-Koex/pebble-wear`.
 Tags, pull request events and branch deletions do not produce updates.
 Use **Re-run jobs** on a specific run to repeat it with the same version.
@@ -25,9 +32,12 @@ target branch. The upstream release workflow stays separate.
   against Preview 33 and checks the embedded watch APK byte for byte.
 - The **Summary** tab reports test counts and cache hits. After signing,
   download `Pebble-Preview-<version>-phone.apk` directly from the summary.
-  It includes the matching watch update. Both this download and the
-  unsigned build inputs expire after one day. Anyone signed in to GitHub
-  with read access to the repository can download them.
+  The signed and unsigned Actions artifacts expire after one day and
+  require GitHub sign-in.
+- Only `main` publishes the signed APK to the `preview` prerelease.
+  A separate job with release permissions updates the tag and checks
+  that the public download matches the signed artifact byte for byte.
+  Re-running an older build leaves newer published versions in place.
 
 ## Caches
 

@@ -21,6 +21,12 @@ Pebble Wear runs the full 32-bit PebbleOS firmware inside QEMU on the watch. The
 
 ## Try it
 
+**[Download Pebble Preview for Android](https://github.com/Leapward-Koex/pebble-wear/releases/download/preview/Pebble-Preview.apk)** · [Preview build details](wearos/PREVIEW.md)
+
+This prerelease includes the matching watch app. Install it on your phone, then open **Settings → Watch update**.
+
+### Upstream releases
+
 **[Download the watch APK](https://github.com/sidevesh/pebble-wear/releases/latest/download/pebble-wear-watch.apk)** · **[Download the phone APK](https://github.com/sidevesh/pebble-wear/releases/latest/download/pebble-wear-phone.apk)** · [Release notes and checksums](https://github.com/sidevesh/pebble-wear/releases/latest)
 
 1. [Install the APKs](wearos/SETUP.md). Open Pebble Wear on the watch to try it on its own.

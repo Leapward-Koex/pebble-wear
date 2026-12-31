@@ -14,7 +14,8 @@ permissions:
 
 concurrency:
   group: preview-${{ github.ref }}
-  cancel-in-progress: true
+  # Let a main run finish replacing the public APK before starting the next one.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
@@ -111,6 +112,8 @@ jobs:
     name: Sign and bundle Preview
     needs: build
     if: github.repository == 'Leapward-Koex/pebble-wear' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')
+    outputs:
+      apk: ${{ steps.sign.outputs.apk }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
@@ -161,3 +164,65 @@ jobs:
           APK_URL: ${{ steps.publish.outputs.artifact-url }}
           APK_NAME: ${{ steps.sign.outputs.apk }}
         run: echo "[Download $APK_NAME]($APK_URL) · Includes the signed watch update." >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Publish rolling Preview
+    needs: sign
+    if: >-
+      github.repository == 'Leapward-Koex/pebble-wear' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.sign.outputs.apk != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Download the verified APK without unpacking it
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.sign.outputs.apk }}
+          skip-decompress: true
+
+      - name: Publish and verify the public download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APK_NAME: ${{ needs.sign.outputs.apk }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$((33 + GITHUB_RUN_NUMBER))
+          [[ "$APK_NAME" == "Pebble-Preview-$version-phone.apk" ]]
+          file=Pebble-Preview.apk
+          mv "$APK_NAME" "$file"
+          repo="$GITHUB_SERVER_URL/$GH_REPO"
+          url="$repo/releases/download/preview/$file"
+          title="Pebble Preview $version"
+          notes="[Download the signed Android APK]($url)
+
+          Install on your phone, then open **Settings → Watch update** to install the bundled Wear OS app.
+
+          This prerelease tracks the latest signed Preview from main. [Source]($repo/commit/$GITHUB_SHA) · [Build $version]($repo/actions/runs/$GITHUB_RUN_ID)"
+
+          current=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == "preview")')
+          if [[ -z "$current" ]]; then
+            gh release create preview "$file" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "$title" --notes "$notes"
+          else
+            # Never overwrite a stable release or roll back on a rerun of an older build.
+            previous=$(jq -er 'select(.prerelease and (.draft | not)) | .name |
+              capture("^Pebble Preview (?<version>[0-9]+)$").version' <<< "$current")
+            if (( previous > version )); then
+              echo "Preview $previous is newer than this run. Keeping the existing download."
+              exit 0
+            fi
+            gh release upload preview "$file" --clobber
+            gh api --silent --method PATCH "repos/$GH_REPO/git/refs/tags/preview" \
+              -f sha="$GITHUB_SHA" -F force=true
+            gh release edit preview --prerelease --latest=false --title "$title" --notes "$notes"
+          fi
+
+          curl --fail --silent --show-error --location --retry 3 "$url" -o public.apk
+          cmp "$file" public.apk
+          echo "[Download $title]($url) · Verified public APK with the signed watch update." >> "$GITHUB_STEP_SUMMARY"
