@@ -41,7 +41,7 @@ import java.io.PrintWriter;
 public final class MainActivity extends FragmentActivity
         implements AmbientModeSupport.AmbientCallbackProvider {
     private PebbleView view;
-    private final DisplayPolicy displayPolicy = new DisplayPolicy(SystemClock::elapsedRealtime);
+    private final DisplayPolicy displayPolicy = new DisplayPolicy(SystemClock::elapsedRealtime, this::screenTimeoutMillis);
     private Screen screen;
     private SharedPreferences runtimeOptions;
     private boolean firmwareRequested, ticksRegistered;
@@ -560,6 +560,15 @@ public final class MainActivity extends FragmentActivity
         refreshAmbient();
     }
 
+    private long screenTimeoutMillis() {
+        final int fallback = 15_000;
+        try {
+            return Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT, fallback);
+        } catch (SecurityException unavailable) {
+            return fallback;
+        }
+    }
+
     private boolean alwaysOnAllowed() {
         try {
             return Settings.Global.getInt(getContentResolver(), WEAR_ALWAYS_ON, 1) != 0;
@@ -582,6 +591,7 @@ public final class MainActivity extends FragmentActivity
                 onWakeSignal();
             }
             @Override public void onUpdateAmbient() {
+                displayPolicy.updateAmbient();
                 syncDisplay();
                 refreshAmbient();
             }
