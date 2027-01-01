@@ -16,6 +16,7 @@ public class BackupWireTest {
     private static final String TEMPLATE = "b".repeat(64);
     private static final String OLD_KERNEL = "de8da1ea2a157f3a5da98852b5f1bf59d2c38fd11bd2be774201dccd33319171";
     private static final String PREVIEW_55_KERNEL = "cb373410e501feaa73780f6796bfab5fce044072243e8ad3732c37bc00d56938";
+    private static final String PREVIEW_63_KERNEL = "035f64f0ddd83c3d4b135dcb3c77847792606d766daad970f70ddfe103423ce9";
     private static final String OLD_FLASH = "1ec7f60be669323db5e0a69ca19183116a85cb5fd5ecbb47deb8e29451a1ffc8";
     private static final Map<String, Object> SETTINGS = Map.of(
             WatchOptions.TOUCH_ONLY, true, WatchOptions.AOD_DATE, false, AmbientStyle.KEY, AmbientStyle.DEFAULT,
@@ -174,6 +175,7 @@ public class BackupWireTest {
     @Test public void previewRestoreRequiresExplicitOptInForEachKernelAndIntactBackup() throws Exception {
         checkPreviewRestore(OLD_KERNEL, PREVIEW_55_KERNEL);
         checkPreviewRestore(PREVIEW_55_KERNEL, OLD_KERNEL);
+        checkPreviewRestore(PREVIEW_63_KERNEL, PREVIEW_55_KERNEL);
     }
 
     private void checkPreviewRestore(String kernel, String otherKernel) throws Exception {
@@ -184,7 +186,8 @@ public class BackupWireTest {
         assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, TEMPLATE, kernel));
         assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, "invalid", OLD_FLASH, kernel));
         assertEquals(0, staging.length());
-        byte[] settings = BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH, OLD_KERNEL, PREVIEW_55_KERNEL);
+        byte[] settings = BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH,
+                OLD_KERNEL, PREVIEW_55_KERNEL, PREVIEW_63_KERNEL);
         assertEquals(SETTINGS, BackupSettings.decode(settings));
         assertEquals(UpdateWire.sha256(flash), UpdateWire.sha256(staging));
         try (var data = new RandomAccessFile(archive, "rw")) {
@@ -201,7 +204,7 @@ public class BackupWireTest {
         BackupArchive.write(archive, flash, unknown, OLD_FLASH, BackupSettings.encode(SETTINGS));
         assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH, OLD_KERNEL));
         assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, OLD_FLASH, OLD_KERNEL, unknown));
-        for (String kernel : List.of(OLD_KERNEL, PREVIEW_55_KERNEL)) {
+        for (String kernel : List.of(OLD_KERNEL, PREVIEW_55_KERNEL, PREVIEW_63_KERNEL)) {
             BackupArchive.write(archive, flash, kernel, TEMPLATE, BackupSettings.encode(SETTINGS));
             assertThrows(IOException.class, () -> BackupArchive.extract(archive, staging, KERNEL, TEMPLATE, kernel));
         }

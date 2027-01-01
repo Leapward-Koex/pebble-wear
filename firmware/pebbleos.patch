@@ -432,6 +432,24 @@ index 90ce6ac..612d7a8 100644
 +  endif()
  endif()
  pbl_library_sources_ifdef(CONFIG_TOUCH_SHELL shell.c)
+diff --git a/drivers/touch/qemu.c b/drivers/touch/qemu.c
+index 0a63cc6..47c394e 100644
+--- a/drivers/touch/qemu.c
++++ b/drivers/touch/qemu.c
+@@ -44,7 +44,13 @@ static void prv_irq_handler(void) {
+     return;
+   }
+
++#ifdef CONFIG_WEAR_GUEST
++  // Like the CST816 driver, boost KernelBG until the sample is read. A busy menu animation
++  // can otherwise starve the worker while QEMU overwrites an entire swipe.
++  s_work_pending = system_task_add_callback_from_isr_droppable_raised(prv_work, nullptr);
++#else
+   s_work_pending = system_task_add_callback_from_isr(prv_work, nullptr);
++#endif
+ }
+
+ PBL_IRQ_CONNECT(TOUCH, 6, prv_irq_handler, , 0);
 diff --git a/drivers/vibe/posix.c b/drivers/vibe/posix.c
 index fdecc51..a6716a2 100644
 --- a/drivers/vibe/posix.c
