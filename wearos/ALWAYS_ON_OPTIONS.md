@@ -57,16 +57,22 @@ readings to agree. If one still lags, it can restore the face with the
 panel on, or with the panel in doze and Android reporting interactive.
 An off or suspended panel stays inactive. Returning to the foreground
 also prompts a check, but cannot trigger this fallback on its own.
-A wake based on only one reading is provisional. The app rechecks at two
-seconds from the original signal. If the readings still disagree, it returns
-to ambient or hidden mode. A delayed check after suspend uses the same
-elapsed time limit. An off panel stays hidden.
 
-If an ambient entry arrives while the panel is still on and interactive,
-the clock appears immediately. The app allows 300 ms for the watch to
-start dozing. If both signals still say awake at the next check, Pebble
-Full restores the watch face even if Wear OS never sent an exit callback.
-A normal wake does not wait for this grace period.
+A wake based on only one reading is provisional. If the app saw the watch
+dozing in AOD before the panel or power reading changed, it uses the watch's
+screen timeout for this fallback (15 seconds if unavailable, bounded to
+2–60 seconds). Other wake signals still expire after two seconds. Repeated
+signals do not extend the deadline. If the readings still disagree at the
+deadline, the app returns to ambient or hidden mode. A delayed check after
+suspend uses the same elapsed time limit.
+
+Wear OS can send a late ambient entry after the face has already returned.
+Pebble Full keeps the face visible while it checks for doze over a 300 ms
+grace period. A new drop in panel or power state takes effect immediately.
+If the readings remain split after an AOD raise, a subsequent Wear OS
+ambient update after the grace period confirms sleep unless a new wake
+has arrived. If the app starts in ambient mode, it shows the clock while
+the readings settle.
 
 Conflicting signals trigger up to five UI thread checks over 1.89 seconds.
 Progress toward waking restarts the checks. They stop
@@ -102,7 +108,10 @@ ambient capture.
 2. With **Minimal clock** selected, lower your wrist for several minutes. Check the time and change
    the layout, date and battery from the phone. Try a second time zone and
    check that both clocks advance together. Raise your wrist without
-   touching the watch. Repeat using touch to wake and with a static watch face.
+   touching the watch. Hold your wrist up for at least five seconds.
+   Check that the clock never replaces the face while the screen stays
+   bright. Lower your wrist and check that the clock returns as the screen
+   dims. Repeat using touch to wake and with a static watch face.
    Check that the face returns in each case and follows the watch's brightness
    settings under indoor and outdoor lighting.
 3. Switch to **Dimmed face** while the screen is dim. Confirm that the face appears

@@ -7,7 +7,8 @@ import static org.pebbleos.wear.DisplayPolicy.Screen.*;
 
 public final class DisplayPolicyTest {
     private long elapsedMillis;
-    private final DisplayPolicy policy = new DisplayPolicy(() -> elapsedMillis);
+    private long screenTimeout = 15_000;
+    private final DisplayPolicy policy = new DisplayPolicy(() -> elapsedMillis, () -> screenTimeout);
 
     private DisplayPolicy.Screen settle(int display, boolean interactive) {
         DisplayPolicy.Screen screen = policy.resolve(true, display, interactive, true);
@@ -30,9 +31,44 @@ public final class DisplayPolicyTest {
         assertEquals(INTERACTIVE, settle(Display.STATE_ON, false));
         assertTrue(elapsedMillis <= 400);
         assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, false, true));
-        assertEquals(2000 - elapsedMillis, policy.nextRetryMillis());
+        assertEquals(screenTimeout - elapsedMillis, policy.nextRetryMillis());
         policy.enterAmbient();
-        assertEquals(AMBIENT, settle(Display.STATE_ON, false));
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, false, true));
+        assertEquals(AMBIENT, settle(Display.STATE_DOZE, false));
+    }
+
+    @Test public void provisionalRaiseFromAodUsesOneBoundedScreenTimeout() {
+        for (long timeout : new long[]{15_000, 30_000, 120_000}) {
+            screenTimeout = timeout;
+            for (int panel : new int[]{Display.STATE_ON, Display.STATE_DOZE}) {
+                boolean power = panel == Display.STATE_DOZE;
+                assertEquals(AMBIENT, settle(Display.STATE_DOZE_SUSPEND, false));
+                // The panel or power reading can advance before the explicit exit.
+                assertEquals(AMBIENT, policy.resolve(true, panel, power, true));
+                long start = elapsedMillis;
+                policy.wake();
+                assertEquals(INTERACTIVE, settle(panel, power));
+                long deadline = start + Math.min(timeout, 60_000);
+                assertEquals(deadline - elapsedMillis, policy.nextRetryMillis());
+                elapsedMillis = start + 2500;
+                assertEquals(INTERACTIVE, policy.resolve(true, panel, power, true));
+                policy.wake();
+                assertEquals(INTERACTIVE, policy.resolve(true, panel, power, true));
+                assertEquals(deadline - elapsedMillis, policy.nextRetryMillis());
+                elapsedMillis = deadline;
+                assertEquals(AMBIENT, policy.resolve(true, panel, power, true));
+                assertEquals(0, policy.nextRetryMillis());
+            }
+        }
+    }
+
+    @Test public void disablingAodRestoresTheShortFallbackDeadline() {
+        assertEquals(AMBIENT, settle(Display.STATE_DOZE, false));
+        policy.wake();
+        assertEquals(INTERACTIVE, settle(Display.STATE_ON, false));
+        elapsedMillis = 3000;
+        assertEquals(HIDDEN, policy.resolve(true, Display.STATE_ON, false, false));
+        assertEquals(0, policy.nextRetryMillis());
     }
 
     @Test public void uncorroboratedWakeExpiresEvenWhenThereAreNoFurtherDisplayCallbacks() {
@@ -165,21 +201,100 @@ public final class DisplayPolicyTest {
         assertEquals(AMBIENT, settle(Display.STATE_ON, false));
     }
 
-    @Test public void lateAmbientEntryAfterRaiseRecoversWithoutAnotherCallback() {
-        policy.wake();
-        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, true, true));
+    @Test public void lateAmbientEntryDoesNotReplaceAnUntouchedFaceAfterRaise() {
+        checkUntouchedRaise(Display.STATE_ON, true);
+        checkUntouchedRaise(Display.STATE_ON, false);
+        checkUntouchedRaise(Display.STATE_DOZE, true);
+    }
+
+    private void checkUntouchedRaise(int panel, boolean interactive) {
         policy.enterAmbient();
-        assertEquals(AMBIENT, policy.resolve(true, Display.STATE_ON, true, true));
-        for (int attempt = 0; attempt < 5 && policy.transitioning(); attempt++) {
+        assertEquals(AMBIENT, settle(Display.STATE_DOZE, false));
+        long start = elapsedMillis;
+        policy.wake();
+        assertEquals(INTERACTIVE, settle(panel, interactive));
+        elapsedMillis += 2500;
+        assertEquals(INTERACTIVE, policy.resolve(true, panel, interactive, true));
+        policy.enterAmbient();
+        long entered = elapsedMillis;
+        assertEquals(INTERACTIVE, policy.resolve(true, panel, interactive, true));
+        while (elapsedMillis - entered < 300) {
             int delay = policy.nextRetryMillis();
             assertTrue(delay > 0);
             elapsedMillis += delay;
-            policy.resolve(true, Display.STATE_ON, true, true);
+            assertTrue(elapsedMillis - entered <= 500);
+            assertEquals(INTERACTIVE, policy.resolve(true, panel, interactive, true));
         }
-        assertTrue(elapsedMillis > 0 && elapsedMillis <= 500);
-        assertFalse(policy.transitioning());
-        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, true, true));
+        boolean provisional = panel != Display.STATE_ON || !interactive;
+        assertEquals(provisional ? start + screenTimeout - elapsedMillis : 0, policy.nextRetryMillis());
+        elapsedMillis += 10000;
+        assertEquals(INTERACTIVE, policy.resolve(true, panel, interactive, true));
+        assertEquals(provisional, policy.transitioning());
+        assertEquals(AMBIENT, policy.resolve(true, Display.STATE_DOZE, false, true));
+    }
+
+    @Test public void ambientRecheckDoesNotCarryAProvisionalWakeThroughPauseOrSuspension() {
+        assertEquals(AMBIENT, settle(Display.STATE_DOZE, false));
+        policy.wake();
+        assertEquals(INTERACTIVE, settle(Display.STATE_DOZE, true));
+        policy.enterAmbient();
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_DOZE, true, true));
+        assertEquals(AMBIENT, policy.resolve(true, Display.STATE_DOZE_SUSPEND, true, true));
+        assertEquals(AMBIENT, settle(Display.STATE_DOZE, true));
+
+        assertEquals(AMBIENT, settle(Display.STATE_DOZE, false));
+        policy.wake();
+        assertEquals(INTERACTIVE, settle(Display.STATE_ON, false));
+        policy.enterAmbient();
+        assertEquals(HIDDEN, policy.resolve(false, Display.STATE_ON, false, true));
         assertEquals(0, policy.nextRetryMillis());
+        assertEquals(AMBIENT, settle(Display.STATE_ON, false));
+    }
+
+    @Test public void aLaterWearAmbientUpdateConfirmsSleepIfPowerNeverCatchesUp() {
+        assertEquals(AMBIENT, settle(Display.STATE_DOZE, false));
+        policy.wake();
+        assertEquals(INTERACTIVE, settle(Display.STATE_DOZE, true));
+        policy.enterAmbient();
+        policy.updateAmbient();
+        assertEquals(INTERACTIVE, settle(Display.STATE_DOZE, true));
+        elapsedMillis += 5000;
+        policy.updateAmbient();
+        assertEquals(AMBIENT, settle(Display.STATE_DOZE, true));
+    }
+
+    @Test public void aNewWakeSupersedesTheOldAmbientEntry() {
+        assertEquals(AMBIENT, settle(Display.STATE_DOZE, false));
+        policy.wake();
+        assertEquals(INTERACTIVE, settle(Display.STATE_ON, false));
+        policy.enterAmbient();
+        assertEquals(INTERACTIVE, settle(Display.STATE_ON, false));
+        elapsedMillis += 500;
+        policy.wake();
+        policy.updateAmbient();
+        assertEquals(INTERACTIVE, settle(Display.STATE_ON, false));
+    }
+
+    @Test public void loweringTheWristDuringARecheckStillEntersAmbientImmediately() {
+        policy.wake();
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, true, true));
+        policy.enterAmbient();
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, true, true));
+        elapsedMillis += policy.nextRetryMillis();
+        assertEquals(AMBIENT, policy.resolve(true, Display.STATE_DOZE, false, true));
+        assertEquals(0, policy.nextRetryMillis());
+    }
+
+    @Test public void aNewPowerOrPanelDropStillCountsAsSleepAfterAFullWake() {
+        for (int panel : new int[]{Display.STATE_ON, Display.STATE_DOZE}) {
+            policy.wake();
+            assertEquals(INTERACTIVE, settle(Display.STATE_ON, true));
+            elapsedMillis += 2500;
+            policy.enterAmbient();
+            // Only the power reading drops in the first case, only the panel in the second.
+            assertEquals(AMBIENT, policy.resolve(true, panel, panel == Display.STATE_DOZE, true));
+            assertEquals(AMBIENT, settle(Display.STATE_DOZE, false));
+        }
     }
 
     @Test public void realDozeDuringTheGracePeriodStopsAllChecksUntilWake() {
@@ -293,7 +408,7 @@ public final class DisplayPolicyTest {
     @Test public void missingExitCallbackRecoversOnThePanelAndPowerTransition() {
         assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, true, true));
         policy.enterAmbient();
-        assertEquals(AMBIENT, policy.resolve(true, Display.STATE_ON, true, true));
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, true, true));
         assertEquals(AMBIENT, policy.resolve(true, Display.STATE_DOZE, false, true));
         assertEquals(AMBIENT, policy.resolve(true, Display.STATE_ON, false, true));
         assertTrue(policy.nextRetryMillis() > 0);
