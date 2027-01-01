@@ -330,7 +330,6 @@ public final class MainActivity extends FragmentActivity
             postPermissionPrompt();
             dispatchPendingShortcut();
         } else {
-            WatchAlerts.display(false, screen == Screen.AMBIENT);
             if (view != null) {
                 view.releaseInput();
             }
@@ -389,6 +388,7 @@ public final class MainActivity extends FragmentActivity
     }
 
     @Override protected void onPause() {
+        RuntimeBridge.INSTANCE.cancelNotificationWake();
         // A Home relaunch pauses this activity before onNewIntent, even while it is on top.
         activeBeforePause = touchOnly && homeApp && canForwardInput() && power.isInteractive()
                 && !permissionInProgress && !accessOpening && !getIntent().getBooleanExtra("alarm", false);
@@ -445,6 +445,7 @@ public final class MainActivity extends FragmentActivity
 
     @Override public void onUserInteraction() {
         super.onUserInteraction();
+        RuntimeBridge.INSTANCE.cancelNotificationWake();
         if (resumed && screen != Screen.INTERACTIVE && power.isInteractive()) {
             onWakeSignal();
         }
@@ -481,7 +482,9 @@ public final class MainActivity extends FragmentActivity
         int displayState = panelState();
         boolean interactive = power.isInteractive();
         Screen next = displayPolicy.resolve(resumed, displayState, interactive, alwaysOnAllowed());
-        WatchAlerts.display(next == Screen.INTERACTIVE && hasWindowFocus(), next == Screen.AMBIENT);
+        // Window focus can lag a wrist raise or move to our own dialog. The resumed
+        // display policy and onPause tell Hybrid when Pebble actually leaves the screen.
+        WatchAlerts.display(next == Screen.INTERACTIVE, next == Screen.AMBIENT);
         if (!displayPolicy.keepPendingRetry()) {
             displayHandler.removeCallbacks(recheckDisplay);
         }
@@ -494,8 +497,9 @@ public final class MainActivity extends FragmentActivity
         if (next != Screen.INTERACTIVE && (resumed || !interactive || displayState == Display.STATE_OFF)) {
             activeBeforePause = false;
             pendingHomeBack = false;
-            if (screen == Screen.INTERACTIVE && dailyMode()) {
-                requestIdleWatchface();
+            if (screen == Screen.INTERACTIVE) {
+                RuntimeBridge.INSTANCE.finishNotificationWake();
+                if (dailyMode()) requestIdleWatchface();
             }
         }
         if (next == screen) {

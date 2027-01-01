@@ -486,6 +486,9 @@ final class QemuEngine extends FirmwareEngine {
     @Override void idleWatchface(int token) {
         execute(() -> { if (ready && !parked) command(16, QemuRpc.ints(token)); });
     }
+    @Override void notificationTimeout(int token) {
+        execute(() -> { if (ready && !parked) command(20, QemuRpc.ints(token)); });
+    }
     @Override void nativeRefresh(int token) { execute(() -> { if (!parked && ready) command(11, QemuRpc.ints(token)); }); }
     @Override void nativeStopWorker() { send(12, () -> command(12, new byte[0])); }
     @Override void nativeKey(int key, boolean down) {

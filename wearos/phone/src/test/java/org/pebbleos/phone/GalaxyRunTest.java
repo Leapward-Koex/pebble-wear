@@ -71,6 +71,18 @@ public final class GalaxyRunTest {
         assertEquals(List.of(5), clicks);
     }
 
+    @Test public void oneRestoreCanCoverVerifiedChangesFromMultipleSelections() {
+        var run = run(RESTORE, "A", "B", "C", "D", "E", "F", "G", "H", "I");
+        Node first = apps(row(3, "A", true), row(4, "B", true), row(5, "C", true), row(6, "D", true),
+                row(7, "E", true), row(8, "F", true), row(9, "G", true), row(10, "H", true));
+        assertEquals(RUNNING, stable(run, first));
+        assertEquals(List.of(-2), clicks);
+        assertEquals(RUNNING, stable(run, apps(row(9, "I", false), row(10, "Unrelated", false))));
+        assertEquals(COMPLETE, stable(run, apps(row(9, "I", true), row(10, "Unrelated", false))));
+        assertEquals(List.of(-2, 9), clicks);
+        assertEquals(Outcome.CHANGED, run.outcomes()[8]);
+    }
+
     @Test public void refusesUnstableOrForeignWindowsAndDuplicateNames() {
         var run = run(DISABLE, "Maps");
         Node screen = apps(row(3, "Maps", true));

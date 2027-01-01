@@ -112,6 +112,13 @@ public final class WatchLink extends WearableListenerService {
             case AlertOptions.MODE, AlertOptions.VIBRATION, AlertOptions.RAISE, AlertOptions.DND,
                     AlertOptions.DISMISS, AlertOptions.WEAR_APPS -> {
                 AlertPreferences.apply(prefs, request);
+                if (AlertOptions.MODE.equals(command)) {
+                    if (AlertOptions.HYBRID.equals(request.getString(command))) {
+                        WatchPermissions.queue(context, WatchPermissions.NOTIFICATIONS);
+                    } else {
+                        HybridAlerts.clear(context);
+                    }
+                }
                 WatchAlerts.refresh();
             }
             case WatchOptions.APPEARANCE -> DisplayProfiles.apply(prefs, request);
@@ -230,6 +237,7 @@ public final class WatchLink extends WearableListenerService {
         reply.putString(WatchOptions.DISPLAY, prefs.getString(WatchOptions.DISPLAY, RenderPolicy.DEFAULT_MODE));
         reply.putAll(DisplayProfiles.read(prefs, ""));
         AlertPreferences.reply(prefs, reply);
+        reply.putBoolean(AlertOptions.HYBRID_READY, HybridAlerts.ready(context));
         reply.putString(WatchOptions.AOD_MODE, prefs.getString(WatchOptions.AOD_MODE, WatchOptions.DEFAULT_AOD_MODE));
         reply.putBoolean(WatchOptions.AOD_DATE, prefs.getBoolean(WatchOptions.AOD_DATE, WatchOptions.DEFAULT_AOD_DATE));
         reply.putBoolean(WatchOptions.AOD_BATTERY, prefs.getBoolean(WatchOptions.AOD_BATTERY, WatchOptions.DEFAULT_AOD_BATTERY));

@@ -17,7 +17,7 @@ public final class PebbleNotifications {
     private static final int PHONE_SILENT = 1 << 6;
     private static final int NOTIFICATION_TYPE = 1, NOTIFICATION_LAYOUT = 4;
     private static final int WITHDRAWN = 0x02 | 0x04 | 0x10; // deleted, actioned, dismissed
-    private static final int TITLE = 1, BODY = 3, APP_NAME = 30, VIBRATION = 49;
+    private static final int TITLE = 1, SUBTITLE = 2, BODY = 3, APP_NAME = 30, VIBRATION = 49;
 
     private PebbleNotifications() {}
 
@@ -34,7 +34,8 @@ public final class PebbleNotifications {
         return (data[at] & 255) | (data[at + 1] & 255) << 8;
     }
 
-    private record Entry(int key, int item, int status, int appName, int pattern, int actions) {
+    private record Entry(int key, int item, int status, int appName, int pattern, int actions,
+                         int title, int subtitle, int body) {
         boolean incoming() { return item >= 0 && status == 0; }
     }
 
@@ -46,7 +47,9 @@ public final class PebbleNotifications {
         int command = data[4];
         int key = command == INSERT_WITH_TIMESTAMP ? 13 : 9;
         if (data[key - 1] != UUID_SIZE) return null;
-        if (command == DELETE && data.length == key + UUID_SIZE) return new Entry(key, -1, 0, -1, -1, -1);
+        if (command == DELETE && data.length == key + UUID_SIZE) {
+            return new Entry(key, -1, 0, -1, -1, -1, -1, -1, -1);
+        }
         if (command != INSERT && command != INSERT_WITH_TIMESTAMP) return null;
 
         int item = key + UUID_SIZE + 2;
@@ -64,7 +67,7 @@ public final class PebbleNotifications {
         // Top-level attributes are followed by action headers and their own attribute lists.
         // Only top-level fields identify the source and control the notification vibration.
         int cursor = start, appName = -1, pattern = -1, actions = -1;
-        boolean title = false;
+        int title = -1, subtitle = -1, body = -1;
         int count = data[item + ATTRIBUTES] & 255;
         int actionCount = data[item + ACTIONS] & 255;
         for (int group = 0; group <= actionCount; group++) {
@@ -79,7 +82,10 @@ public final class PebbleNotifications {
                 int length = little16(data, cursor + 1);
                 if (cursor + 3 + length > data.length) return null;
                 if (group == 0) {
-                    if (id == TITLE) title = true;
+                    // Match the firmware's first attribute lookup, excluding action labels.
+                    if (id == TITLE && title < 0) title = cursor;
+                    if (id == SUBTITLE && subtitle < 0) subtitle = cursor;
+                    if (id == BODY && body < 0) body = cursor;
                     if (id == APP_NAME) {
                         if (appName >= 0) return null;
                         appName = cursor;
@@ -93,13 +99,31 @@ public final class PebbleNotifications {
             }
             if (group == 0) actions = cursor;
         }
-        if (cursor != data.length || (status == 0 && !title)) return null;
-        return new Entry(key, item, status, appName, pattern, actions);
+        if (cursor != data.length || (status == 0 && title < 0)) return null;
+        return new Entry(key, item, status, appName, pattern, actions, title, subtitle, body);
     }
 
     public static boolean isNotification(Wire.Frame frame) {
         Entry entry = parse(frame);
         return entry != null && entry.incoming();
+    }
+
+    public record Content(String title, String subtitle, String body) {}
+
+    /** Decode message text only when rendering a local notification. */
+    public static Content content(Wire.Frame frame) {
+        Entry entry = parse(frame);
+        if (entry == null || !entry.incoming()) return null;
+        byte[] data = frame.payload();
+        return new Content(text(data, entry.title), text(data, entry.subtitle), text(data, entry.body));
+    }
+
+    private static String text(byte[] data, int at) {
+        if (at < 0) return "";
+        int length = little16(data, at + 1);
+        int size = 0;
+        while (size < length && data[at + 3 + size] != 0) size++;
+        return new String(data, at + 3, size, StandardCharsets.UTF_8);
     }
 
     /** A delayed notification must not produce a host-side pulse when silenced at its source. */
@@ -164,8 +188,8 @@ public final class PebbleNotifications {
     }
 
     /**
-     * Request a single zero-duration vibration. The host must also debounce the firmware's
-     * minimum timer tick. Leave the original frame untouched if the new pattern cannot fit.
+     * The Wear guest skips this single zero-duration pattern. Older guests need host-side
+     * debouncing for their minimum timer tick. Leave the frame untouched if it cannot fit.
      */
     public static Wire.Frame muted(Wire.Frame frame) {
         Entry entry = parse(frame);

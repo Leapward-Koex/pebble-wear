@@ -61,6 +61,7 @@ internal class WatchSettingsModel(private val application: Application) : Androi
     val demoState = demo.asStateFlow()
     private var demoJob: Job? = null
     private val pending = SettingsQueue<SettingChange>()
+    private val mirroring = GalaxyModeSwitch()
     private var selected: String? = null
     private var confirmed: DataMap? = null
     private var operation: Job? = null
@@ -73,6 +74,7 @@ internal class WatchSettingsModel(private val application: Application) : Androi
             demoJob?.cancel()
             demo.value = AlertDemo()
             pending.clear()
+            mirroring.reset()
             selected = node
             confirmed = null
             lastReply = -1L
@@ -95,6 +97,7 @@ internal class WatchSettingsModel(private val application: Application) : Androi
     }
 
     fun edit(command: String, values: DataMap) {
+        if (command == AlertOptions.MODE) mirroring.reset()
         if (!demo.value.running) demo.value = AlertDemo()
         val change = SettingChange(command, values)
         pending.submit(change.key, change)
@@ -147,8 +150,14 @@ internal class WatchSettingsModel(private val application: Application) : Androi
     fun discard() {
         if (current.value.failed) {
             pending.clear()
+            mirroring.reset()
             refresh()
         }
+    }
+
+    fun takeMirroringSetup(node: String?): Boolean {
+        if (!pending.isEmpty || current.value.failed) return false
+        return mirroring.take(node, confirmed?.getString(AlertOptions.MODE))
     }
 
     private fun publish(failed: Boolean = false, refreshing: Boolean = false) {
@@ -191,6 +200,10 @@ internal class WatchSettingsModel(private val application: Application) : Androi
                 if (response == null) {
                     publish(failed = true)
                     return@launch
+                }
+                if (change?.command == AlertOptions.MODE) {
+                    mirroring.saved(node, confirmed?.getString(AlertOptions.MODE),
+                        change.values.getString(AlertOptions.MODE), response.getString(AlertOptions.MODE))
                 }
                 confirmed = response
             } while (!pending.isEmpty)

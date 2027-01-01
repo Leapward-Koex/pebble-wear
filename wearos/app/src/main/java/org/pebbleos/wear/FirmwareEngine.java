@@ -23,6 +23,7 @@ abstract class FirmwareEngine implements AutoCloseable {
     abstract void nativeRestoreSnooze(int id);
     abstract void nativeLaunch(int id);
     void idleWatchface(int token) {}
+    void notificationTimeout(int token) {}
     abstract void nativeStopWorker();
     abstract void nativeCapabilities(int flags);
     abstract void nativeAccel(long timestampUs, int x, int y, int z, int tap);

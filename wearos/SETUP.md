@@ -103,38 +103,61 @@ To review watch permissions, choose **Settings → Permissions & recovery → Re
 ## Notifications
 
 After updating both apps, open **Watch → Notifications** in the phone companion.
-**PebbleOS** is the default. To get one watch alert for each message, start with one app.
+**PebbleOS only** is the default. To get one watch alert for each message, start with one app.
+
+| Delivery | Pebble open or showing its AOD | Pebble hidden or screen off |
+| --- | --- | --- |
+| PebbleOS only | PebbleOS | PebbleOS, with optional wrist raise |
+| Hybrid | PebbleOS | A watch-only Wear OS card from Pebble |
+| Wear OS only | Normal watch mirroring | Normal watch mirroring |
+
+For **PebbleOS only** or **Hybrid**, keep the Pebble connection active. In Hybrid, first allow
+notifications for Pebble on the watch. Leave Pebble for the Wear OS watch face and tap **Send demo
+notification** on the phone to check the **Hybrid messages** channel. If the channel or permission
+is blocked, the bridge sends real messages to PebbleOS quietly instead.
 
 1. Leave its phone notifications on. Enable forwarding for that app in the official Pebble app.
-2. Turn off mirroring for the same app in **Galaxy Wearable → Watch settings → Notifications → App notifications**
+2. Turn off mirroring for the same app once, using the [Galaxy Watch7 helper](#galaxy-watch7-mirroring-with-shizuku-experimental)
+   or **Galaxy Wearable → Watch settings → Notifications → App notifications**
    or **Google Pixel Watch → Notifications**. Menu names vary. A separate app installed on the watch
    may also have its own notification settings.
-3. Tap **Send demo notification** with Pebble open on the watch. With the Pebble connection active,
-   try again with the display asleep and raise your wrist within a minute.
+3. Tap **Send demo notification** with Pebble open on the watch. With the Pebble connection active
+   and **Vibration** set to **PebbleOS**, try again when the always-on display dims. Keep your
+   wrist down and check for one buzz, the Pebble card, then a return to the dim display after
+   the watch's screen timeout.
 4. Send a real message through your chosen app to confirm that only one alert appears. The demo
    tests the watch route and skips app exceptions. It cannot verify another app’s forwarding or mirroring.
 
-For **Wear OS only**, enable native mirroring. The bridge skips recognised Pebble notification inserts.
-In **Hybrid**, PebbleOS also shows alerts while it is open and awake. Mirroring can produce a second
-alert then. A demo routed to Wear OS uses a local test channel on the watch.
+In **Hybrid**, the watch chooses the destination when a message arrives. Test a real message
+with Pebble open, in AOD and outside Pebble. The local Wear OS card shows the message text.
+It has no original app actions or quick replies. Swiping it away leaves the phone alert alone.
+Both modes need forwarding and a working connection even when the Pebble screen is hidden.
+Independent mirroring can still put a second card on top of Pebble.
+
+When switching to **Wear OS only**, the Galaxy Watch7 helper automatically restores the
+mirroring switches it previously turned off. If you turned off mirroring yourself, turn it
+back on for any apps you want. The bridge skips recognised Pebble notifications.
+The Wear OS demo uses a local test channel.
 
 To keep individual apps on Wear OS, disable their forwarding in the official Pebble app and leave their
 mirroring on. If a sender includes an explicit app name, you can also select it in **Wear OS only for
 selected apps**. This picker appears for recent names or saved exceptions. The official Android app
 usually omits the name. The bridge never guesses it from message text.
 
-- **Show on wrist raise** holds up to 12 alerts in watch memory for about a minute while asleep.
+- **Show on wrist raise** holds up to 12 alerts for about a minute when the screen is off.
   Raising your wrist into Pebble releases them without a second buzz. Older alerts go to PebbleOS
   quietly when the timer can run or the queue fills. Disconnecting discards pending alerts.
-- **Vibration** controls the Pebble copy. Choosing Wear OS for vibration needs native mirroring,
-  which can display a second card. While holding alerts, the arrival buzz uses Wear OS and can
-  still sound during Pebble Quiet Time. Use watch Do Not Disturb to silence it, or disable
-  **Show on wrist raise** to leave delivery and vibration timing to the firmware.
+  In [Pebble’s always-on display](ALWAYS_ON_OPTIONS.md#notifications), PebbleOS alerts can wake
+  the screen immediately even with this setting on.
+- **Vibration** lets PebbleOS handle the usual buzz or uses a **Wear OS** pulse directly.
+  Held alerts and AOD alerts use a watch pulse on arrival with either setting. No mirroring
+  is needed. This pulse can happen during Pebble Quiet Time. Use Do Not Disturb on the
+  watch to silence it. **Off** also silences local Hybrid cards.
 - **Respect Do Not Disturb** skips new Pebble alerts while the watch reports Do Not Disturb.
   **Follow phone dismissals** forwards withdrawals sent by the official app. Disabling it
   leaves the watch’s own Dismiss action and full history clears unchanged.
 
-The companion does not request notification-listener access or cancel Android notifications.
+The companion does not request notification-listener access. It removes only its own Hybrid cards.
 Wear OS controls other apps’ native alerts. Calls, alarms and other Pebble traffic keep their existing paths.
 
 ### Galaxy Watch7 mirroring with Shizuku (experimental)
@@ -142,24 +165,33 @@ Wear OS controls other apps’ native alerts. Calls, alarms and other Pebble tra
 This optional phone helper uses the English menus in Galaxy Wearable and Galaxy Watch7 Manager.
 It works on the **active watch in Galaxy Wearable**. Check that the Watch7 is selected there
 before every run. Keep phone notifications and official Pebble forwarding enabled.
-Only turn off mirroring for apps using PebbleOS delivery and vibration. Keep it on
-for Wear OS delivery, Hybrid mode or Wear OS vibration.
+Leave mirroring on for Wear OS only delivery and per-app exceptions.
 
 1. On Android 11 or newer, start Shizuku 13 or later with wireless debugging on the phone.
    This feature requires shell mode and refuses root mode. It is separate from watch registration.
-2. In the phone companion, open **Watch → Notifications → Galaxy Watch7 mirroring**.
-   Allow Shizuku access if prompted. **Choose apps** lists unique names from your phone launcher.
-   Choose one app already forwarding to PebbleOS for your first test.
-3. Select **Check switches** and review the app name and package. Tap **Start**. The helper opens
-   Galaxy Wearable, looks for **Watch settings → Notifications → App notifications**, and scrolls
-   through the visible list. Open this page yourself if the helper pauses. Keep the phone unlocked.
-   Return to the companion to see the result. This check leaves switches unchanged.
-4. If the app shows **On** and you want PebbleOS to handle it, use **Turn off mirroring** and confirm the selection. Send a real message
-   to test. The demo button tests Pebble delivery independently of Samsung mirroring.
-5. Use **Restore mirroring** to re-enable switches that the helper verified it turned off.
-   Previously disabled switches stay off. If a change is unconfirmed, inspect the switch manually.
+2. In **Watch → Notifications**, switch to **PebbleOS only** or **Hybrid**.
+   Once the watch saves the change, the phone opens the helper. If the mode is already
+   selected, open **Galaxy Watch7 mirroring** on that page. Leave **Phone connection** on.
+   For Hybrid, update both apps and enable watch notifications before switching.
+3. Allow Shizuku access if prompted. Choose the apps that already forward to Pebble.
+   Review their names and packages under **Turn off mirroring**. To reuse this list, check
+   **Automatically turn off mirroring for this list in PebbleOS only and Hybrid**.
+   Tap **Start**. You can use **Check switches** separately for a read-only check.
+4. Keep your phone unlocked. The helper opens Galaxy Wearable and looks for **Watch settings
+   → Notifications → App notifications**. Open this page yourself if it pauses. Return to the
+   companion to see which switches changed and send a real message to test.
+5. Switching to **Wear OS only** automatically restores switches the helper verified it turned off
+   on this watch. Apps already off before setup stay off. If Shizuku was unavailable, reconnect
+   it and choose **Restore mirroring**. **Forget automatic selection** clears the list used to
+   turn off mirroring. It preserves the record of changes needed for restoration.
 
-Each run handles at most eight apps and takes up to a minute. Leaving Galaxy Wearable stops the run
+With Shizuku running and authorised, each switch to **PebbleOS only** or **Hybrid** runs the
+helper once for the same saved list on that watch. Opening settings, reselecting the current
+mode, raising your wrist and entering AOD do not run it. If an app changed or became a Wear OS
+exception, review your selection. Restoring mirroring keeps the saved list for the next switch.
+
+Select up to eight apps at a time. Automatic restoration checks verified changes from all previous
+selections in one pass. Each run takes up to a minute. Leaving Galaxy Wearable stops the run
 when the helper sees another app. For best results, start at the top of the full app list with
 search closed. Different layouts, ambiguous names, device policies or Samsung updates can prevent
 automation. You can always manage the same switches manually. You can stop Shizuku after setup.
@@ -167,7 +199,7 @@ automation. You can always manage the same switches manually. You can stop Shizu
 The helper reads visible Samsung controls through a temporary shell UI automation session.
 It acts only on recognised links, app lists and switches. It does not request notification access
 or store screenshots. Verified changes are remembered on this phone for the selected watch.
-The helper runs only after confirmation. It cannot automatically detect later changes to Pebble forwarding.
+It cannot automatically detect later changes to Pebble forwarding or which watch Samsung has active.
 
 ## Adaptive motion
 

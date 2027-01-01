@@ -31,7 +31,11 @@ final class GalaxyRun {
     private Kind last = Kind.UNKNOWN;
 
     GalaxyRun(String[] names, Mode mode, long now) {
-        if (names == null || names.length == 0 || names.length > LIMIT) throw new IllegalArgumentException();
+        // A restore can combine verified changes from several earlier selections. It still
+        // has one deadline and must verify each individual switch before moving on.
+        if (names == null || names.length == 0 || (mode != Mode.RESTORE && names.length > LIMIT)) {
+            throw new IllegalArgumentException();
+        }
         var unique = new HashSet<String>();
         for (String name : names) {
             if (name == null || !GalaxyScreen.validLabel(name) || !unique.add(name.toLowerCase(Locale.ROOT))) {

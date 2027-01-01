@@ -5,7 +5,7 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
-/** The official app owns incoming Pebble messages. These settings only affect their Pebble copy. */
+/** Routes the official app's Pebble messages. Other apps' native mirroring is configured separately. */
 public final class AlertOptions {
     public static final String MODE = "alertMode";
     public static final String VIBRATION = "alertVibration";
@@ -14,6 +14,8 @@ public final class AlertOptions {
     public static final String DISMISS = "alertDismiss";
     public static final String WEAR_APPS = "alertWearApps";
     public static final String RECENT = "alertRecent";
+    // Read-only. Older watches rely on native mirroring outside Pebble and omit this field.
+    public static final String HYBRID_READY = "alertHybridReady";
     public static final String DEMO = "alertDemo";
     public static final String MESSAGE = "alertResult";
     public static final String PEBBLE = "pebble";
@@ -41,7 +43,9 @@ public final class AlertOptions {
                         Character.getType(c) == Character.SURROGATE || c == 0xfffe || c == 0xffff);
     }
 
-    public enum Route { PEBBLE_NOW, ON_RAISE, NATIVE, QUIET }
+    // NATIVE leaves delivery to another app. LOCAL_WEAR posts our own watch-only card.
+    public enum Route { PEBBLE_NOW, ON_RAISE, LOCAL_WEAR, NATIVE, QUIET }
+    public enum Display { FOREGROUND, AMBIENT, BACKGROUND, ASLEEP }
 
     public record Settings(String mode, String vibration, boolean raise, boolean dnd, boolean dismiss,
                            Set<String> wearApps) {
@@ -53,17 +57,22 @@ public final class AlertOptions {
             wearApps = Collections.unmodifiableSet(new LinkedHashSet<>(wearApps));
         }
 
-        public Route route(String source, boolean foreground, boolean sleeping, boolean interrupted) {
+        public Route route(String source, Display display, boolean interrupted) {
             if (dnd && interrupted) return Route.QUIET;
-            if (WEAR.equals(mode) || (HYBRID.equals(mode) && (!foreground || sleeping))
-                    || (!source.isEmpty() && wearApps.stream().anyMatch(source::equalsIgnoreCase))) {
+            if (WEAR.equals(mode) || (!source.isEmpty() && wearApps.stream().anyMatch(source::equalsIgnoreCase))) {
                 return Route.NATIVE;
             }
-            return raise && sleeping ? Route.ON_RAISE : Route.PEBBLE_NOW;
+            if (HYBRID.equals(mode)) {
+                return switch (display) {
+                    case FOREGROUND, AMBIENT -> Route.PEBBLE_NOW;
+                    case BACKGROUND, ASLEEP -> Route.LOCAL_WEAR;
+                };
+            }
+            return raise && display == Display.ASLEEP ? Route.ON_RAISE : Route.PEBBLE_NOW;
         }
 
-        public boolean pebbleVibration() {
-            return PEBBLE.equals(vibration);
+        public boolean vibrationEnabled() {
+            return !OFF.equals(vibration);
         }
     }
 }
