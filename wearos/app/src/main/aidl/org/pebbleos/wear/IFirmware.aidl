@@ -33,4 +33,5 @@ interface IFirmware {
     oneway void terminate();
     Bundle diagnostics(boolean ending);
     oneway void battery(in int[] battery);
+    oneway void notificationTimeout(int token);
 }

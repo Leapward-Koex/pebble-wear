@@ -6,12 +6,15 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.media.AudioAttributes;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.util.Log;
 import androidx.core.app.NotificationCompat;
 import com.google.android.gms.wearable.DataMap;
 import java.io.IOException;
@@ -21,16 +24,18 @@ import java.util.LinkedHashSet;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import org.pebbleos.bridge.AlertOptions;
+import org.pebbleos.bridge.AlertOptions.Display;
 import org.pebbleos.bridge.AlertSession;
+import org.pebbleos.bridge.PebbleNotifications;
 import org.pebbleos.bridge.SppStream;
 import org.pebbleos.bridge.Wire;
 
-/** Routes the official app's Pebble messages without reading or dismissing Android notifications. */
+/** Routes the official app's Pebble messages without accessing other apps' notifications. */
 final class WatchAlerts implements AlertSession.Port, AutoCloseable {
     private static final String DEMO_CHANNEL = "wear-demo";
     private static final int DEMO_ID = 105;
     private static volatile WatchAlerts active;
-    private static volatile boolean foreground, ambient;
+    private static volatile Display display = Display.BACKGROUND;
     private final Context context;
     private final String node;
     private final OutputStream firmware, phone;
@@ -47,7 +52,7 @@ final class WatchAlerts implements AlertSession.Port, AutoCloseable {
     private final AppMessageBatch batch = new AppMessageBatch(new AppMessageBatch.Port() {
         @Override public void send(Wire.Frame frame, boolean tracked) throws IOException {
             PhoneLease.MusicWrite music = runtime.grantIncomingTime(
-                    foreground ? null : WatchAlerts.this, frame, tracked);
+                    display == Display.FOREGROUND ? null : WatchAlerts.this, frame, tracked);
             SppStream.write(frame, firmware);
             if (music != null) runtime.musicWritten(music);
         }
@@ -73,9 +78,8 @@ final class WatchAlerts implements AlertSession.Port, AutoCloseable {
     }
 
     static void display(boolean visible, boolean dimmed) {
-        boolean entering = visible && !foreground;
-        foreground = visible;
-        ambient = dimmed;
+        boolean entering = visible && display != Display.FOREGROUND;
+        display = visible ? Display.FOREGROUND : dimmed ? Display.AMBIENT : Display.BACKGROUND;
         if (entering) refresh();
     }
 
@@ -116,31 +120,76 @@ final class WatchAlerts implements AlertSession.Port, AutoCloseable {
 
     static AlertSession.State state(Context context) {
         var settings = AlertPreferences.read(context.getSharedPreferences(RuntimeService.PREFS, 0));
-        boolean sleeping = !foreground && (ambient || !context.getSystemService(PowerManager.class).isInteractive());
+        Display current = display;
+        if (current == Display.BACKGROUND && !context.getSystemService(PowerManager.class).isInteractive()) {
+            current = Display.ASLEEP;
+        }
+        return new AlertSession.State(settings, current, doNotDisturb(context));
+    }
+
+    private static boolean doNotDisturb(Context context) {
         int filter = context.getSystemService(NotificationManager.class).getCurrentInterruptionFilter();
-        boolean dnd = filter != NotificationManager.INTERRUPTION_FILTER_ALL
+        return filter != NotificationManager.INTERRUPTION_FILTER_ALL
                 && filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN;
-        return new AlertSession.State(settings, foreground, sleeping, dnd);
     }
 
     @Override public AlertSession.State state() { return state(context); }
 
+    @Override public boolean localWear(String key, String source, Wire.Frame frame, boolean silent) {
+        return active == this && HybridAlerts.post(context, key, source, PebbleNotifications.content(frame), silent, false);
+    }
+
+    @Override public void dismissLocal(String key) { HybridAlerts.dismiss(context, key); }
+
+    @Override public void clearLocal() { HybridAlerts.clear(context); }
+
     @Override public void onHold(boolean vibrate) {
         // A normal handler callback doesn't wake the watch. Recheck elapsed time on resume too.
         main.postDelayed(WatchAlerts::refresh, AlertSession.HOLD_MS);
-        if (foreground) refresh();
+        if (display == Display.FOREGROUND) refresh();
+        if (vibrate && !doNotDisturb(context)) pulse();
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override public boolean onHostAlert(boolean wake, boolean vibrate) {
+        if (active != this || doNotDisturb(context)) return true;
+        if (wake && display == Display.AMBIENT) {
+            runtime.notificationWakeRequested();
+            // The activity is already resumed in AOD. Wake the panel briefly, then let Wear OS
+            // apply its usual display timeout, including any interaction with the card.
+            try {
+                context.getSystemService(PowerManager.class).newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                        "Pebble:notification").acquire(1000);
+            } catch (SecurityException denied) {
+                Log.w("PebbleAlerts", "Notification screen wake unavailable", denied);
+            }
+        }
+        return !vibrate || pulse();
+    }
+
+    private boolean pulse() {
         long now = SystemClock.elapsedRealtime();
-        if (!vibrate || now - lastPulse < 3000 || state().dnd()) return;
+        if (now - lastPulse < 3000) return true;
         Vibrator vibrator = context.getSystemService(Vibrator.class);
-        if (vibrator != null && vibrator.hasVibrator()) {
+        if (vibrator == null || !vibrator.hasVibrator()) return false;
+        var effect = VibrationEffect.createOneShot(160, VibrationEffect.DEFAULT_AMPLITUDE);
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_NOTIFICATION));
+            } else {
+                vibrator.vibrate(effect, new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build());
+            }
             lastPulse = now;
-            vibrator.vibrate(VibrationEffect.createOneShot(160, VibrationEffect.DEFAULT_AMPLITUDE),
-                    new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build());
+            return true;
+        } catch (SecurityException denied) {
+            Log.w("PebbleAlerts", "Notification vibration unavailable", denied);
+            return false;
         }
     }
 
     private boolean canBatch() {
-        return !foreground && runtime.backgroundWatchface();
+        return display != Display.FOREGROUND && runtime.backgroundWatchface();
     }
 
     @Override public void firmware(Wire.Frame frame, boolean muted) throws IOException {
@@ -205,6 +254,12 @@ final class WatchAlerts implements AlertSession.Port, AutoCloseable {
             message = switch (state.route("")) {
                 case QUIET -> "Do Not Disturb is on. The watch skipped the demo.";
                 case NATIVE -> nativeDemo(context);
+                case LOCAL_WEAR -> HybridAlerts.post(context, "demo", "",
+                        new PebbleNotifications.Content("Hybrid test notification", "",
+                                "Pebble is in the background. This card appears only on your watch."),
+                        state.dnd() || !state.settings().vibrationEnabled(), true)
+                        ? "Posted a Hybrid card on the watch. Real messages also need Pebble forwarding."
+                        : "Allow watch notifications and enable the Hybrid messages channel to receive these cards.";
                 case PEBBLE_NOW, ON_RAISE -> pebbleDemo(node, state);
             };
         } catch (InterruptedException interrupted) {
@@ -220,10 +275,10 @@ final class WatchAlerts implements AlertSession.Port, AutoCloseable {
     private static String pebbleDemo(String node, AlertSession.State state) throws Exception {
         WatchAlerts link = active;
         if (link == null) {
-            if (!state.foreground() || !RuntimeBridge.INSTANCE.nativeReady()) {
+            if (state.display() != Display.FOREGROUND || !RuntimeBridge.INSTANCE.nativeReady()) {
                 return "Open Pebble on the watch to test now. Connect the Pebble app for a wrist-raise test.";
             }
-            return WatchLink.standaloneDemo(state.settings().pebbleVibration());
+            return WatchLink.standaloneDemo(state.settings().vibrationEnabled());
         }
         if (!link.node.equals(node)) return "Connect this phone to Pebble on the watch first.";
         var response = link.session.demo();

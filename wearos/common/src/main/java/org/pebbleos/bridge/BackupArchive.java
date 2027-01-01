@@ -20,6 +20,8 @@ public final class BackupArchive {
     private static final String PREVIEW_43_KERNEL = "de8da1ea2a157f3a5da98852b5f1bf59d2c38fd11bd2be774201dccd33319171";
     private static final String PREVIEW_55_KERNEL = "cb373410e501feaa73780f6796bfab5fce044072243e8ad3732c37bc00d56938";
     private static final String PREVIEW_63_KERNEL = "035f64f0ddd83c3d4b135dcb3c77847792606d766daad970f70ddfe103423ce9";
+    private static final String PREVIEW_65_KERNEL = "5456d5d8319d7a6fe342840d679fcb69851d1de668aecfec5725dd17f64b2bae";
+    private static final String HEALTH_SYNC_KERNEL = "3f189a0e4f449b86f1e0a9ee9a84b1ca4fe13777b629a6b2fcf9f2c6e001e8bd";
     private static final String PREVIEW_FLASH = "1ec7f60be669323db5e0a69ca19183116a85cb5fd5ecbb47deb8e29451a1ffc8";
 
     private BackupArchive() {}
@@ -71,7 +73,8 @@ public final class BackupArchive {
             String template = header.readUTF();
             boolean kernelMatches = kernel.equals(kernelHash)
                     || ((PREVIEW_43_KERNEL.equals(kernel) || PREVIEW_55_KERNEL.equals(kernel)
-                            || PREVIEW_63_KERNEL.equals(kernel))
+                            || PREVIEW_63_KERNEL.equals(kernel) || PREVIEW_65_KERNEL.equals(kernel)
+                            || HEALTH_SYNC_KERNEL.equals(kernel))
                         && PREVIEW_FLASH.equals(template) && validHash(kernelHash)
                         && compatibleBackupKernels != null && Arrays.asList(compatibleBackupKernels).contains(kernel));
             if (!validHash(kernel) || !validHash(template)

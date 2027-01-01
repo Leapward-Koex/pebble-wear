@@ -1,6 +1,7 @@
 package org.pebbleos.phone
 
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -14,6 +15,8 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
+import com.google.android.gms.wearable.DataMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,6 +24,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.pebbleos.bridge.ui.Ui
+import org.pebbleos.bridge.AlertOptions
+import org.pebbleos.phone.GalaxyApp as App
 import org.pebbleos.phone.GalaxyRun.Mode
 import org.pebbleos.phone.GalaxyRun.Outcome
 import org.pebbleos.phone.GalaxyRun.Stop
@@ -31,13 +36,27 @@ import rikka.shizuku.Shizuku
 class GalaxySetupActivity : FragmentActivity() {
     companion object {
         const val WEARABLE = "com.samsung.android.app.watchmanager"
+        const val ON_SWITCH = "pebbleModeWatch"
         private const val REQUEST = 7013
+        private const val HISTORY = "galaxy-mirroring"
+
+        internal fun hasChanges(context: Context, node: String) =
+            changedApps(node, context.getSharedPreferences(HISTORY, 0).all).isNotEmpty()
+
+        internal fun setupIntent(context: Context, options: DataMap) =
+            Intent(context, GalaxySetupActivity::class.java)
+                .putExtra(AlertOptions.MODE, options.getString(AlertOptions.MODE))
+                .putStringArrayListExtra(AlertOptions.WEAR_APPS, options.getStringArrayList(AlertOptions.WEAR_APPS))
+                .putStringArrayListExtra(AlertOptions.RECENT, options.getStringArrayList(AlertOptions.RECENT))
     }
 
-    private data class App(val pkg: String, val label: String)
     private val bridge by lazy { getSharedPreferences("bridge", 0) }
-    private val history by lazy { getSharedPreferences("galaxy-mirroring", 0) }
+    private val history by lazy { getSharedPreferences(HISTORY, 0) }
+    private val delivery by lazy { intent.getStringExtra(AlertOptions.MODE) }
     private lateinit var node: String
+    private val automaticKey get() = "automatic/$node"
+    private val approved get() = history.getStringSet(automaticKey, emptySet()).orEmpty()
+    private val exceptions by lazy { intent.getStringArrayListExtra(AlertOptions.WEAR_APPS).orEmpty() }
     private lateinit var body: LinearLayout
     private lateinit var scroll: ScrollView
     private var apps: List<App>? = null
@@ -57,7 +76,7 @@ class GalaxySetupActivity : FragmentActivity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        node = bridge.getString("watch", null).orEmpty()
+        node = intent.getStringExtra(ON_SWITCH) ?: bridge.getString("watch", null).orEmpty()
         val root = Ui.column(this).apply { setBackgroundColor(getColor(PAPER)) }
         root.addView(toolbar(this, "Galaxy Watch7 mirroring") { finish() })
         body = Ui.column(this).apply { setPadding(dp(context, 20), dp(context, 10), dp(context, 20), dp(context, 24)) }
@@ -79,6 +98,45 @@ class GalaxySetupActivity : FragmentActivity() {
             val selection = if (state?.getString("node") == node) state.getStringArrayList("selected") else null
             selected = apps.orEmpty().filter { selection?.contains(it.pkg) == true }
             render()
+            // Only a fresh, confirmed mode switch can start automation. A rotation, permission
+            // result or return from Galaxy Wearable must never repeat the run.
+            if (state == null && intent.hasExtra(ON_SWITCH)) {
+                lifecycle.withResumed { onModeSelected() }
+            }
+        }
+    }
+
+    private fun onModeSelected() {
+        if (!sameWatch() || isFinishing) return
+        val available = apps.orEmpty()
+        if (delivery == AlertOptions.WEAR) {
+            // A saved selection can include switches that were already off. Restore only
+            // the package/label pairs verified changed for this particular watch.
+            val changed = changedApps(node, history.all)
+            val restore = available.filter { it in changed }
+            when {
+                restore.isEmpty() -> report("No matching apps to restore. Check Galaxy Wearable.")
+                !GalaxyClient.ready() -> report("Wear OS only selected. Connect Shizuku and choose Restore mirroring.")
+                else -> begin(Mode.RESTORE, restore)
+            }
+            return
+        }
+        if (delivery != AlertOptions.PEBBLE && delivery != AlertOptions.HYBRID) return
+        val targets = reusableApps(approved, available, exceptions)
+        selected = targets
+        when {
+            approved.isNotEmpty() && targets.isEmpty() ->
+                report("Saved apps changed or now use Wear OS. Review your choices before running setup.")
+            !GalaxyClient.ready() ->
+                report("Connect Shizuku to turn off duplicate alerts.", "No switches have changed.")
+            targets.isNotEmpty() -> begin(Mode.DISABLE, targets)
+            else -> {
+                // Previously verified switches are suggestions only, never an automatic grant.
+                selected = available.filter { app -> saved(app) && exceptions.none { it.equals(app.label, true) } }
+                    .take(GalaxyRun.LIMIT)
+                render()
+                choose(disable = true)
+            }
         }
     }
 
@@ -116,8 +174,7 @@ class GalaxySetupActivity : FragmentActivity() {
             .sortedBy { it.label.lowercase() }
     }
 
-    private fun ledgerKey(app: App) = "$node/${app.pkg}"
-    private fun saved(app: App) = history.getString(ledgerKey(app), null) == app.label
+    private fun saved(app: App) = history.getString(app.ledgerKey(node), null) == app.label
     private fun sameWatch() = node.isNotEmpty() && node == bridge.getString("watch", null)
 
     private fun action(label: String, primary: Boolean = false, click: () -> Unit) {
@@ -154,28 +211,44 @@ class GalaxySetupActivity : FragmentActivity() {
             add(body, text(this, "Select your watch in Pebble and reopen this page.", 16, INK), 12)
             return
         }
-        add(body, text(this, "Keep phone notifications on. Only turn off mirroring for apps that use PebbleOS for both alerts and vibration.", 16, INK), 14)
+        val wearOnly = delivery == AlertOptions.WEAR
+        val guidance = if (wearOnly) "Wear OS only uses watch mirroring. Pebble restores only switches it turned off."
+            else "Keep phone alerts and Pebble forwarding on. Turn off mirroring for PebbleOS or Hybrid. Leave Wear OS exceptions mirrored."
+        add(body, text(this, guidance, 16, INK), 14)
         add(body, item(this, R.drawable.ic_watch, "Open Galaxy Wearable",
             "Watch settings → Notifications → App notifications") {
             open(packageManager.getLaunchIntentForPackage(WEARABLE))
         }, 24)
 
         add(body, title(this, "Shizuku helper · Experimental", 17, INK).apply { isAccessibilityHeading = true }, 6)
-        add(body, text(this, "Check or change switches for the active watch. Select your Watch7 in Galaxy Wearable and use English menus.", 15, MUTED), 12)
-        val restore = apps.orEmpty().filter(::saved)
+        add(body, text(this, "Select your Watch7 in Galaxy Wearable and use English menus. The helper runs once when you change delivery modes.", 15, MUTED), 12)
         if (apps == null) {
             add(body, text(this, "Loading apps…", 15, MUTED), 8)
             return
         }
         val ready = GalaxyClient.ready()
+        val changed = changedApps(node, history.all)
+        val restore = apps.orEmpty().filter { it in changed }
+        if (restore.size < changed.size) {
+            add(body, text(this, "Some apps changed or no longer have a unique name. Check their switches in Galaxy Wearable.", 14, INK), 12)
+        }
         val actions = group(this)
         fun names(list: List<App>) = list.joinToString(limit = 3, truncated = "+${list.size - 3} more") { it.label }
         val selection = names(selected).ifEmpty { "Start with one app that sends duplicate alerts" }
-        join(actions, item(this, R.drawable.ic_apps, "Choose apps", selection) { choose() })
+        if (!wearOnly) join(actions, item(this, R.drawable.ic_apps, "Choose apps", selection) { choose() })
+        if (approved.isNotEmpty()) {
+            val remembered = names(apps.orEmpty().filter { it.identity in approved })
+            join(actions, item(this, R.drawable.ic_settings, "Forget automatic selection",
+                remembered.ifEmpty { "Review apps next time" }) {
+                history.edit().remove(automaticKey).apply()
+                report("Automatic selection cleared. Wear OS only can still restore switches Pebble changed.")
+            })
+        }
         if (ready && restore.isNotEmpty()) {
             join(actions, item(this, R.drawable.ic_refresh, "Restore mirroring", "Changed by Pebble · ${names(restore)}") { choose(restore) })
         }
-        add(body, actions, 14)
+        if (actions.childCount > 0) add(body, actions, 14)
+        if (wearOnly && restore.isEmpty()) return
         if (!ready) {
             access()
             if (restore.isNotEmpty()) {
@@ -183,9 +256,9 @@ class GalaxySetupActivity : FragmentActivity() {
             }
             return
         }
-        if (selected.isNotEmpty()) {
-            action("Check switches", true) { review(Mode.CHECK, selected) }
-            action("Turn off mirroring") { review(Mode.DISABLE, selected) }
+        if (!wearOnly && selected.isNotEmpty()) {
+            action("Turn off mirroring", true) { review(Mode.DISABLE, selected) }
+            action("Check switches") { review(Mode.CHECK, selected) }
         }
         add(body, text(this, "Shizuku connected. You can stop it after setup.", 14, MUTED), 8)
     }
@@ -226,8 +299,11 @@ class GalaxySetupActivity : FragmentActivity() {
         }
     }
 
-    private fun choose(restore: List<App>? = null) {
-        val choices = restore ?: apps ?: return report("Loading phone apps. Try again shortly.")
+    private fun choose(restore: List<App>? = null, disable: Boolean = false) {
+        val recent = intent.getStringArrayListExtra(AlertOptions.RECENT).orEmpty()
+        val choices = restore ?: apps?.sortedByDescending { app ->
+            recent.any { it.equals(app.label, true) } && exceptions.none { it.equals(app.label, true) }
+        } ?: return report("Loading phone apps. Try again shortly.")
         if (choices.isEmpty()) return report("No apps with unique names found. Use Galaxy Wearable to check directly.")
         val picked = if (restore == null) selected.toMutableSet() else restore.take(GalaxyRun.LIMIT).toMutableSet()
         val column = Ui.column(this)
@@ -243,15 +319,19 @@ class GalaxySetupActivity : FragmentActivity() {
         val items = ListView(this).apply { choiceMode = ListView.CHOICE_MODE_MULTIPLE }
         val height = (resources.configuration.screenHeightDp * 0.42f).toInt().coerceAtMost(360)
         column.addView(items, LinearLayout.LayoutParams(-1, dp(this, height), 1f))
-        val dialog = AlertDialog.Builder(this).setTitle(if (restore == null) "Choose apps" else "Restore apps")
-            .setView(column).setNegativeButton("Cancel", null).setPositiveButton(if (restore == null) "Save" else "Review", null).show()
+        val dialog = AlertDialog.Builder(this).setTitle(when {
+            disable -> "Choose apps forwarded by Pebble"
+            restore != null -> "Restore apps"
+            else -> "Choose apps"
+        }).setView(column).setNegativeButton("Cancel", null)
+            .setPositiveButton(if (restore == null && !disable) "Save" else "Review", null).show()
         fun update() {
             count.text = when {
                 items.count == 0 -> "No matches. Only unique app names are shown."
                 picked.size == GalaxyRun.LIMIT -> "Limit reached. Deselect an app to add another."
                 else -> "${picked.size} of ${GalaxyRun.LIMIT} selected · Only unique app names"
             }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = picked.isNotEmpty() || restore == null
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = picked.isNotEmpty() || (restore == null && !disable)
         }
         fun filter(value: String) {
             val rows = choices.filter { it.label.contains(value, ignoreCase = true) }
@@ -274,12 +354,17 @@ class GalaxySetupActivity : FragmentActivity() {
             if (restore != null) review(Mode.RESTORE, picked.toList()) else {
                 selected = picked.toList()
                 report("")
+                if (disable) review(Mode.DISABLE, selected)
             }
         }
     }
 
     private fun review(mode: Mode, targets: List<App>) {
         if (busy || targets.isEmpty()) return
+        if (mode == Mode.DISABLE && targets.any { app -> exceptions.any { it.equals(app.label, true) } }) {
+            report("Remove Wear OS only apps from your selection so they can still alert you.")
+            return
+        }
         val heading = when (mode) {
             Mode.CHECK -> "Check switches"
             Mode.DISABLE -> "Turn off mirroring"
@@ -287,7 +372,7 @@ class GalaxySetupActivity : FragmentActivity() {
         }
         val description = when (mode) {
             Mode.CHECK -> "Read only. No switches will change."
-            Mode.DISABLE -> "Check that Pebble forwards these apps. Keep mirroring on for Wear OS delivery, Hybrid or Wear OS vibration, or you may miss alerts."
+            Mode.DISABLE -> "Check that Pebble forwards these apps. Keep mirroring on for Wear OS only delivery. For Hybrid, update both apps and test a background alert first."
             Mode.RESTORE -> "Turn these Galaxy Wearable switches back on. If Pebble still forwards the same alerts, you may see duplicates."
         }
         val content = Ui.column(this)
@@ -299,11 +384,27 @@ class GalaxySetupActivity : FragmentActivity() {
             add(content, title(this, target.label, 16, INK), 0)
             add(content, text(this, target.pkg, 13, MUTED), 10)
         }
+        val reuse = CheckBox(this)
+        if (mode == Mode.DISABLE) {
+            reuse.text = "Automatically turn off mirroring for this list in PebbleOS only and Hybrid"
+            reuse.isChecked = intent.hasExtra(ON_SWITCH) || approved.isNotEmpty()
+            add(content, reuse, 8)
+            add(content, text(this, "This replaces the saved list. Wear OS only automatically restores switches Pebble changed. Keep this Watch7 active in Galaxy Wearable.", 14, MUTED), 8)
+        }
         add(content, text(this, "Shizuku reads visible controls for up to a minute. Keep your phone unlocked. If needed, open Watch settings → Notifications → App notifications.", 14, MUTED), 8)
         add(content, text(this, "Leave Galaxy Wearable to stop. Return here for results.", 14, MUTED), 0)
         AlertDialog.Builder(this).setTitle("$heading?")
             .setView(ScrollView(this).apply { addView(content) })
-            .setNegativeButton("Cancel", null).setPositiveButton("Start") { _, _ -> begin(mode, targets) }.show()
+            .setNegativeButton("Cancel", null).setPositiveButton("Start") { _, _ ->
+                if (!sameWatch()) return@setPositiveButton
+                if (mode == Mode.DISABLE) {
+                    val update = history.edit()
+                    if (reuse.isChecked) update.putStringSet(automaticKey, targets.map { it.identity }.toSet())
+                    else update.remove(automaticKey)
+                    update.apply()
+                }
+                begin(mode, targets)
+            }.show()
     }
 
     private fun report(text: String, detail: String = "") {
@@ -376,15 +477,15 @@ class GalaxySetupActivity : FragmentActivity() {
         details = targets.mapIndexed { index, app ->
             val state = when (outcomes[index]) {
                 Outcome.ON -> {
-                    if (mode == Mode.RESTORE) changes.remove(ledgerKey(app))
+                    changes.remove(app.ledgerKey(node))
                     "On"
                 }
                 Outcome.OFF -> "Off"
                 Outcome.CHANGED -> if (mode == Mode.RESTORE) {
-                    changes.remove(ledgerKey(app))
+                    changes.remove(app.ledgerKey(node))
                     "Restored"
                 } else {
-                    if (mode == Mode.DISABLE) changes.putString(ledgerKey(app), app.label)
+                    if (mode == Mode.DISABLE) changes.putString(app.ledgerKey(node), app.label)
                     "Turned off"
                 }
                 Outcome.UNVERIFIED -> "Check manually"
@@ -395,7 +496,11 @@ class GalaxySetupActivity : FragmentActivity() {
         changes.apply()
         message = when (stop) {
             Stop.RUNNING -> "Checking Galaxy Wearable…"
-            Stop.COMPLETE -> if (mode == Mode.CHECK) "Switch check complete" else "Mirroring review complete"
+            Stop.COMPLETE -> when (mode) {
+                Mode.CHECK -> "Switch check complete"
+                Mode.DISABLE -> "Mirroring turned off for selected apps"
+                Mode.RESTORE -> "Mirroring on for matched apps"
+            }
             Stop.TIMEOUT -> "Timed out. Open App notifications manually and try again."
             Stop.LEFT -> "Stopped after leaving Galaxy Wearable."
             Stop.UNSUPPORTED -> "Couldn’t recognise Galaxy Wearable. Check the active watch and use English menus."

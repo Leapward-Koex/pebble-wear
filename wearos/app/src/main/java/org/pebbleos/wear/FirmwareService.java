@@ -152,6 +152,7 @@ public final class FirmwareService extends Service implements NativeEngine.Event
         @Override public void stopWorker() { engine.nativeStopWorker(); }
         @Override public void launch(int id) { engine.nativeLaunch(id); }
         @Override public void idleWatchface(int token) { engine.idleWatchface(token); }
+        @Override public void notificationTimeout(int token) { engine.notificationTimeout(token); }
         @Override public boolean install(ParcelFileDescriptor archive) {
             if (archive == null) return false;
             if (!engine.nativeReady() || !installPending.compareAndSet(false,true)) { try { archive.close(); } catch (IOException ignored) {} return false; }

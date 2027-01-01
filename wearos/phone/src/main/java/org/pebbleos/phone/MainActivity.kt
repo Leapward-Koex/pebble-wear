@@ -209,6 +209,7 @@ class MainActivity : FragmentActivity() {
         when (page) {
             "Diagnostics" -> observeDiagnostics()
             "Setup" -> observePairing()
+            "Notifications" -> launchMirroringSetup()
             "Computer" -> {
                 if (isLinked()) {
                     navigate("Setup")
@@ -288,6 +289,7 @@ class MainActivity : FragmentActivity() {
                     watchSettingsPage -> showSettingsNotice(settings)
                 }
                 previous = settings
+                launchMirroringSetup()
             }
         }
         lifecycleScope.launch {
@@ -1519,6 +1521,29 @@ class MainActivity : FragmentActivity() {
             if (manualInstall || (installed != null && installed <= 0)) watchApkExport(state)
             else row("Manual installation", "Save the watch APK to your phone") { manualInstall = true; render() }
         }
+    }
+
+    private fun launchMirroringSetup() {
+        if (!foreground) return
+        val node = prefs.getString("watch", null)
+        if (!settingsModel.takeMirroringSetup(node) || node == null || page != "Notifications" ||
+            watchUpdater.backups.state.value.restoring ||
+            packageManager.getLaunchIntentForPackage(GalaxySetupActivity.WEARABLE) == null) return
+        val options = watchOptions ?: return
+        val mode = options.getString(AlertOptions.MODE)
+        if (mode == AlertOptions.WEAR) {
+            if (!GalaxySetupActivity.hasChanges(this, node)) return
+        } else if (mode == AlertOptions.HYBRID && !options.getBoolean(AlertOptions.HYBRID_READY, false)) {
+            report("Mirroring unchanged. Update Pebble on the watch and allow Hybrid messages first.")
+            return
+        } else if (!options.containsKey(AlertOptions.HYBRID_READY) && options.getString(AlertOptions.VIBRATION) == AlertOptions.WEAR) {
+            report("Choose PebbleOS vibration before turning off mirroring. Wear OS vibration needs mirroring.")
+            return
+        } else if (!prefs.getBoolean("relay", false) || !options.getBoolean(WatchOptions.CONNECTION, true)) {
+            report("Mirroring unchanged. Turn on Phone connection before setting up Pebble alerts.")
+            return
+        }
+        startActivity(GalaxySetupActivity.setupIntent(this, options).putExtra(GalaxySetupActivity.ON_SWITCH, node))
     }
 
     private fun notifications() {

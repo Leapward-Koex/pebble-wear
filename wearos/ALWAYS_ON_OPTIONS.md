@@ -46,6 +46,20 @@ the companion hides Pebble Full’s ambient view and leaves system settings unch
 can return the guest to its watch face but no longer dims or blanks the panel.
 Wear OS can still switch away from a foreground app under its own timeout policy.
 
+## Notifications
+
+With [PebbleOS only or Hybrid delivery](SETUP.md#notifications), a new alert while Pebble is open in
+always-on mode goes straight to PebbleOS, even with **Show on wrist raise** enabled.
+Pebble asks Wear OS to wake the display and, with vibration enabled,
+buzz once on arrival. The card itself is muted to avoid a second buzz. Pebble skips
+the wake and buzz if the phone marks the alert silent or the watch is in Do Not Disturb.
+
+Wear OS decides whether to wake the screen. Leave the watch untouched and the usual
+screen timeout returns it to your selected always-on display. Pebble closes the popup
+without dismissing the message on your phone. If you interact with it, PebbleOS
+keeps control of the popup. **Dimmed face** shows the clock while a message is still
+on screen so the dim snapshot does not retain the text.
+
 ## Raising your wrist
 
 The panel, Android's interactive state and Wear OS ambient callbacks can

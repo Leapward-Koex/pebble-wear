@@ -65,6 +65,7 @@ final class RuntimeBridge {
     private boolean appSession;
     private volatile boolean adaptiveSleep;
     private final SleepPolicy sleepPolicy = new SleepPolicy();
+    private final NotificationWake notificationWake = new NotificationWake();
     private final PhoneLease phoneLease = new PhoneLease();
     private boolean builtInApp;
     private long foregroundRevision;
@@ -97,7 +98,7 @@ final class RuntimeBridge {
         if(completed) {
             ambientCompleted++;
             long now = SystemClock.elapsedRealtime();
-            if (generation != savedAmbientGeneration && ambientStore.reserveSave(now)) {
+            if (canShowAmbientFrame() && generation != savedAmbientGeneration && ambientStore.reserveSave(now)) {
                 Bitmap image;
                 synchronized (frameLock) {
                     image = frames.latestImage().copy(Bitmap.Config.ARGB_8888, false);
@@ -109,6 +110,19 @@ final class RuntimeBridge {
         EventLease previous=ambientLease;ambientLease=null;previous.close();updateFrames();
     }
     void cancelAmbient() { onMain(()->endAmbient(false)); }
+    boolean canShowAmbientFrame() { return notificationWake.canShowAmbient(generation); }
+    void notificationWakeRequested() {
+        onMain(() -> notificationWake.request(SystemClock.elapsedRealtime()));
+    }
+    void cancelNotificationWake() { notificationWake.cancel(); }
+    void finishNotificationWake() {
+        int token = notificationWake.timeout();
+        if (token != 0) {
+            // Queue popup removal before the first dim snapshot and give the guest time to redraw.
+            lease(500);
+            command(service -> service.notificationTimeout(token));
+        }
+    }
     void refreshInteractiveClock() {
         if (uiActive && ready) command(service -> service.refresh(0));
     }
@@ -339,6 +353,8 @@ final class RuntimeBridge {
         if (!bound) failed("Could not bind firmware service");
     }
     private void releaseConnection() {
+        notificationWake.cancel();
+        notificationWake.popupChanged(0, generation, SystemClock.elapsedRealtime());
         phoneLease.cancelMatch();
         MotionDiagnostics.interrupt();
         warmResumeStarted = -1;
@@ -533,6 +549,10 @@ final class RuntimeBridge {
     private void onHostRequest(int session, int kind, int value) {
         main.post(() -> {
             if (session != epoch) return;
+            if (kind == 32) {
+                notificationWake.popupChanged(value, generation, SystemClock.elapsedRealtime());
+                return;
+            }
             if (kind == 30) {
                 if (value == idleWatchfaceToken) finishIdleWatchface(true, false);
                 return;
@@ -716,6 +736,7 @@ final class RuntimeBridge {
     void active(boolean value) { onMain(() -> {
         if (uiActive != value) {
             warmResumeStarted = value && ready && parked ? SystemClock.elapsedRealtime() : -1;
+            if (value) notificationWake.interactive(SystemClock.elapsedRealtime());
         }
         boolean entering = value && !uiActive;
         uiActive = value;

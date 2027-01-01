@@ -24,7 +24,7 @@ internal class NotificationScreen(
         private const val PIXEL_WATCH = "com.google.android.apps.wear.companion"
 
         @JvmStatic
-        fun phoneSetup(body: LinearLayout, selected: Boolean, openPebble: () -> Unit) {
+        fun phoneSetup(body: LinearLayout, selected: Boolean, openPebble: () -> Unit, options: DataMap = DataMap()) {
             val context = body.context
             val manager = context.packageManager
             val links = group(context)
@@ -49,8 +49,8 @@ internal class NotificationScreen(
                 shortcut(R.drawable.ic_watch, "Google Pixel Watch", "Manage mirroring in Notifications", it)
             }
             if (selected && galaxy != null) {
-                shortcut(R.drawable.ic_settings, "Galaxy Watch7 mirroring", "Review app switches with Shizuku",
-                    Intent(context, GalaxySetupActivity::class.java))
+                shortcut(R.drawable.ic_settings, "Galaxy Watch7 mirroring", "Set up or restore app switches with Shizuku",
+                    GalaxySetupActivity.setupIntent(context, options))
             }
             add(body, links, 12)
         }
@@ -59,33 +59,41 @@ internal class NotificationScreen(
     private val context = body.context
     private val mode = options.getString(AlertOptions.MODE, AlertOptions.PEBBLE)
     private val vibration = options.getString(AlertOptions.VIBRATION, AlertOptions.PEBBLE)
+    private val updated = options.containsKey(AlertOptions.HYBRID_READY)
 
     fun show(demo: AlertDemo, sendDemo: () -> Unit) {
         val delivery = group(context)
         choice(delivery, R.drawable.ic_bell, "Notification delivery", AlertOptions.MODE, linkedMapOf(
-            AlertOptions.PEBBLE to "PebbleOS · Recommended",
+            AlertOptions.PEBBLE to "PebbleOS only",
             AlertOptions.WEAR to "Wear OS only",
-            AlertOptions.HYBRID to "Hybrid · PebbleOS when open and awake"
+            AlertOptions.HYBRID to if (updated) "Hybrid · PebbleOS when open or showing AOD" else "Hybrid · PebbleOS when open and awake"
         ))
         if (mode != AlertOptions.WEAR) {
             choice(delivery, R.drawable.ic_watch, "Vibration", AlertOptions.VIBRATION, linkedMapOf(
                 AlertOptions.PEBBLE to "PebbleOS",
-                AlertOptions.WEAR to "Wear OS · Requires mirroring",
-                AlertOptions.OFF to "Off · Mute PebbleOS only"
+                AlertOptions.WEAR to if (updated) "Wear OS · Watch vibration" else "Wear OS · Requires mirroring",
+                AlertOptions.OFF to if (updated) "Off" else "Off · Mute PebbleOS only"
             ))
         }
         add(body, delivery, 10)
         val guidance = when {
             mode == AlertOptions.WEAR ->
-                "Keep watch mirroring on. PebbleOS skips recognised alerts from the Pebble app."
+                "Wear OS handles alerts through watch mirroring. Check the switches for any apps you still want to hear from."
+            !updated && mode == AlertOptions.HYBRID ->
+                "Keep mirroring on until you update the watch. This version needs it for alerts outside Pebble."
+            !updated && vibration == AlertOptions.WEAR ->
+                "This watch version needs mirroring for Wear OS vibration. Update the watch or choose PebbleOS vibration."
+            mode == AlertOptions.HYBRID && !options.getBoolean(AlertOptions.HYBRID_READY) ->
+                "Allow notifications for Pebble on the watch and enable the Hybrid messages channel. Test a background alert before turning off mirroring."
             mode == AlertOptions.HYBRID ->
-                "Keep watch mirroring on. When PebbleOS is open and awake, both systems may show the same alert."
-            vibration == AlertOptions.WEAR ->
-                "Wear OS needs mirroring to vibrate. If you see duplicates, choose PebbleOS vibration and turn off mirroring."
+                "Pebble shows alerts while open or on AOD. Otherwise it posts a Wear OS card on the watch. Keep Pebble connected and forwarding. Turn off watch mirroring for those apps once to avoid duplicates."
             else ->
-                "Keep phone alerts on. Forward notifications in Pebble, then turn off mirroring for the same apps in your watch’s companion app."
+                "Keep phone alerts and Pebble forwarding on. Turn off watch mirroring for the same apps to prevent duplicate alerts."
         }
         add(body, text(context, guidance, 15, MUTED), 16)
+        if (context.packageManager.getLaunchIntentForPackage(GalaxySetupActivity.WEARABLE) != null) {
+            add(body, text(context, "With Shizuku connected, PebbleOS only and Hybrid turn off mirroring for saved apps. Wear OS only restores switches Pebble changed. Keep your Watch7 selected in Galaxy Wearable.", 14, MUTED), 12)
+        }
         val label = if (demo.running) "Sending demo…" else "Send demo notification"
         add(body, button(context, label, FOREST, ON_PRIMARY, 0, sendDemo).apply {
             isEnabled = !demo.running
@@ -96,7 +104,7 @@ internal class NotificationScreen(
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }, 22)
         if (mode != AlertOptions.WEAR) pebbleAlerts()
-        phoneSetup(body, true, openPebble)
+        phoneSetup(body, true, openPebble, options)
     }
 
     private fun pebbleAlerts() {
@@ -111,17 +119,18 @@ internal class NotificationScreen(
             }
         }
         if (mode == AlertOptions.PEBBLE) {
-            switch(alerts, AlertOptions.RAISE, "Show on wrist raise", "Hold alerts for up to a minute while the watch sleeps.")
+            switch(alerts, AlertOptions.RAISE, "Show on wrist raise",
+                "Hold alerts for up to a minute when the screen is off. Alerts can wake Pebble’s always-on display right away.")
         }
         switch(alerts, AlertOptions.DND, "Respect Do Not Disturb", "Skip new alerts while the watch is in this mode.")
         switch(alerts, AlertOptions.DISMISS, "Follow phone dismissals",
             "Clear alerts dismissed on your phone. Watch actions can still dismiss phone alerts.")
         if (alerts.childCount == 0) return
         add(body, title(context, "PebbleOS alerts", 17, INK).apply { isAccessibilityHeading = true }, 8)
-        val buzz = mode == AlertOptions.PEBBLE && vibration == AlertOptions.PEBBLE && options.getBoolean(AlertOptions.RAISE)
+        val buzz = if (updated) vibration != AlertOptions.OFF else mode == AlertOptions.PEBBLE && vibration == AlertOptions.PEBBLE
         add(body, alerts, if (buzz) 8 else 22)
         if (buzz) {
-            add(body, text(context, "When holding alerts, Wear OS can buzz during Pebble Quiet Time. Use Do Not Disturb on the watch to silence it.", 14, MUTED), 22)
+            add(body, text(context, "Wear OS can buzz during Pebble Quiet Time for held alerts and always-on display alerts. Use Do Not Disturb on the watch to silence them.", 14, MUTED), 22)
         }
     }
 

@@ -282,7 +282,7 @@ final class PebbleView extends View {
         if (hidden || (ambient && ambientOff())) {
             return;
         }
-        if (ambient && !faceAmbient()) {
+        if (ambient && (!faceAmbient() || !RuntimeBridge.INSTANCE.canShowAmbientFrame())) {
             clock.draw(canvas, getWidth(), getHeight(), lowBit, systemShift, showDate, showBattery);
             return;
         }
