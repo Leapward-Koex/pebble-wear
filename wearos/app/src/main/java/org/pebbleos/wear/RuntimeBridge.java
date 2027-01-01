@@ -7,8 +7,10 @@ import android.os.*;
 import android.widget.Toast;
 import java.io.*;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.concurrent.*;
 import org.pebbleos.bridge.DiagnosticWire;
+import org.pebbleos.bridge.Wire;
 import org.pebbleos.bridge.UsageTotals.Metric;
 import org.pebbleos.bridge.WatchOptions;
 
@@ -34,6 +36,7 @@ final class RuntimeBridge {
     private volatile IFirmware remote;
     private volatile boolean ready, parked = true;
     private volatile int pid;
+    private volatile int qemuPid;
     private volatile long generation;
     private volatile long deliveredFrames, drawnFrames;
     private long lastDrawnVersion;
@@ -51,16 +54,18 @@ final class RuntimeBridge {
     private Runnable frameListener;
     private ServiceConnection connection;
     private volatile boolean requested, blocked;
-    private boolean uiActive, bound;
+    private volatile boolean uiActive;
+    private boolean bound;
     private String activeFace = "";
     private volatile boolean desiredActive;
     private volatile boolean continuous;
     private volatile int epoch;
-    private int foregroundType = -1;
+    private volatile int foregroundType = -1;
     private String currentApp = "";
     private boolean appSession;
     private volatile boolean adaptiveSleep;
     private final SleepPolicy sleepPolicy = new SleepPolicy();
+    private final PhoneLease phoneLease = new PhoneLease();
     private boolean builtInApp;
     private long foregroundRevision;
     private int capabilities, pendingSnooze = -1;
@@ -210,6 +215,7 @@ final class RuntimeBridge {
         return activeFace;
     }
     int firmwarePid() { return pid; }
+    int qemuPid() { return qemuPid; }
     private void updateFrames() {command(service->service.frames(frameListener!=null && (uiActive || ambientLease!=null)));}
     void listen(Runnable listener) { onMain(() -> { frameListener = listener; updateFrames(); if (listener != null) listener.run(); }); }
     private void redraw() { if (frameListener != null) frameListener.run(); }
@@ -261,14 +267,15 @@ final class RuntimeBridge {
                                 main.post(deliverFrame);
                             }
                         }
-                        @Override public void state(boolean running, boolean sleeping, int process, String error) {
+                        @Override public void state(boolean running, boolean sleeping, int process, int child, String error) {
                             main.post(() -> {
                                 if (session != epoch) return;
-                                ready = running; parked = sleeping; pid = process;
+                                ready = running; parked = sleeping; pid = process; qemuPid = child;
                                 if (!running || sleeping) {
                                     MotionDiagnostics.interrupt();
                                 }
                                 PassiveDiagnostics.engine(running, sleeping);
+                                if (running && !sleeping) finishMusicIfReady();
                                 if (running && !sleeping && warmResumeStarted >= 0) {
                                     lastWarmResumeMs = SystemClock.elapsedRealtime() - warmResumeStarted;
                                     PassiveDiagnostics.resumeLatency(lastWarmResumeMs);
@@ -286,6 +293,7 @@ final class RuntimeBridge {
                                     return;
                                 }
                                 foregroundType = type;
+                                if (type != 1) endPhoneBatch();
                                 setCurrentApp(type == 0 && DisplayProfiles.validName(name) ? name : "");
                                 String face = type == 1 && DisplayProfiles.validName(name) ? name : "";
                                 if (!face.equals(activeFace)) {
@@ -309,7 +317,8 @@ final class RuntimeBridge {
                     if (hardware != null) hardware.active(uiActive);
                     if (!uiActive) bootUntil=SystemClock.elapsedRealtime()+12000;
                     remote.capabilities(capabilities);
-                    if (battery != null) remote.snapshot(battery,values,timestamps,offset,clock24);
+                    // Each firmware process needs a full baseline before battery-only updates.
+                    if (values != null) remote.snapshot(battery,values,timestamps,offset,clock24);
                     synchronized (historyLock) { sendHeartHistory(heartHistory); sendHistory(stepHistory,true); }
                     remote.sleep(sleep);
                     remote.workouts(workouts);
@@ -330,6 +339,7 @@ final class RuntimeBridge {
         if (!bound) failed("Could not bind firmware service");
     }
     private void releaseConnection() {
+        phoneLease.cancelMatch();
         MotionDiagnostics.interrupt();
         warmResumeStarted = -1;
         foregroundType = -1;
@@ -343,7 +353,7 @@ final class RuntimeBridge {
         endAmbient(false);
         synchronized (installLock) { if (pendingInstall != null) pendingInstall.complete(false); }
         backgroundDeadline=0; bootUntil=0; if(context!=null) BackgroundJobs.schedule(context,0);
-        ++epoch; remote = null; ready = false; parked = true; pid = 0;
+        ++epoch; remote = null; ready = false; parked = true; pid = 0; qemuPid = 0;
         PassiveDiagnostics.engine(false, true);
         if (hardware != null) hardware.reset();
         cancelPulse();
@@ -391,7 +401,8 @@ final class RuntimeBridge {
         status = blocked ? "Pebble stopped" : "Recovering Pebble…";
         android.util.Log.w("PebbleRecovery",reason);
         main.removeCallbacks(reconnect);
-        if (!blocked && (desiredActive || uiActive || RuntimeService.enabled(context) || SystemClock.elapsedRealtime() < leaseUntil))
+        if (!blocked && (desiredActive || uiActive || RuntimeService.enabled(context)
+                || SystemClock.elapsedRealtime() < Math.max(leaseUntil, phoneLease.until())))
             main.postDelayed(reconnect, count * 1000L);
         redraw();
     }
@@ -483,6 +494,8 @@ final class RuntimeBridge {
         Runnable finished = idleWatchfaceFinished;
         idleWatchfaceLease = null;
         idleWatchfaceFinished = null;
+        // The guest confirms a running face before we park. Its console query can still be pending.
+        if (completed && foregroundType < 0) foregroundType = 1;
         if (completed || timedOut) {
             lastIdleWatchfaceMs = SystemClock.elapsedRealtime() - idleWatchfaceStarted;
             if (completed) idleWatchfaceCompleted++;
@@ -537,6 +550,7 @@ final class RuntimeBridge {
             if (kind == 26) { backgroundDeadline = value; refreshBackground(); return; }
             if (kind == 25) { context.getSharedPreferences("runtime",0).edit().remove("lastApp").apply(); return; }
             if (kind == 22) {
+                phoneLease.cancelMatch();
                 MotionDiagnostics.interrupt();
                 foregroundRevision++;
                 foregroundType = -1;
@@ -635,14 +649,16 @@ final class RuntimeBridge {
     }
 
     void adaptiveSleep(boolean enabled) {
+        if (adaptiveSleep == enabled) return;
         adaptiveSleep = enabled;
+        if (!enabled) endPhoneBatch();
     }
 
     void sleepOptionsChanged() {
         onMain(() -> {
             if (context != null) {
-                adaptiveSleep = context.getSharedPreferences(RuntimeService.PREFS, 0)
-                        .getBoolean(WatchOptions.ADAPTIVE_SLEEP, false);
+                adaptiveSleep(context.getSharedPreferences(RuntimeService.PREFS, 0)
+                        .getBoolean(WatchOptions.ADAPTIVE_SLEEP, false));
                 refreshAppSession();
             }
         });
@@ -684,7 +700,9 @@ final class RuntimeBridge {
         if (!value) {
             appSession = false;
         }
-        continuous=value; refreshBackground(); updatePower();
+        continuous=value;
+        if (value) endPhoneBatch();
+        refreshBackground(); updatePower();
     }); }
     void resourcesChanged() { onMain(() -> { if (hardware != null) hardware.budgetChanged(); renderPolicyChanged(); }); }
     void renderPolicyChanged() {
@@ -702,6 +720,7 @@ final class RuntimeBridge {
         boolean entering = value && !uiActive;
         uiActive = value;
         if (entering) {
+            endPhoneBatch();
             refreshAppSession();
         }
         if (value) {
@@ -714,11 +733,62 @@ final class RuntimeBridge {
         if (!value) updatePower();
         if (value && remote == null && !bound && !blocked) bind();
     }); }
-    void phoneTraffic(boolean incoming) {
-        if (!desiredActive) {
-            PassiveDiagnostics.trigger(Metric.PHONE_WAKES);
+
+    private void endPhoneBatch() {
+        phoneLease.cancelMatch();
+        WatchAlerts.recheckBatch();
+    }
+
+    boolean backgroundWatchface() {
+        return adaptiveSleep && ready && foregroundType == 1 && !uiActive && !continuous;
+    }
+
+    void recordPhoneFrame(boolean incoming, Wire.Frame frame) {
+        PassiveDiagnostics.phoneFrame(incoming, frame, !desiredActive);
+    }
+
+    PhoneLease.MusicWrite grantIncomingTime(Object relay, Wire.Frame frame, boolean trackedPush) {
+        PhoneLease.MusicWrite write = phoneLease.incoming(SystemClock.elapsedRealtime(), relay, frame,
+                trackedPush, adaptiveSleep, ready, parked, backgroundWatchface());
+        scheduleLeaseUpdate();
+        return write;
+    }
+
+    void musicWritten(PhoneLease.MusicWrite write) {
+        if (phoneLease.musicWritten(write)) onMain(this::finishMusicIfReady);
+    }
+
+    private void finishMusicIfReady() {
+        // The guest may resume before the socket write finishes or vice versa.
+        boolean running = desiredActive && !parked && backgroundWatchface();
+        if (phoneLease.shortenMusic(SystemClock.elapsedRealtime(), running)) {
+            PassiveDiagnostics.shortenedMusic();
+            updatePower();
         }
-        lease(SleepPolicy.phoneMillis(adaptiveSleep, incoming, ready, parked));
+    }
+
+    PhoneLease.Reply grantOutgoingTime(Object relay, Wire.Frame frame) {
+        PhoneLease.Reply reply = phoneLease.frame(SystemClock.elapsedRealtime(), relay, false, frame,
+                adaptiveSleep, ready, parked, backgroundWatchface());
+        scheduleLeaseUpdate();
+        return reply;
+    }
+
+    void phoneBatchFallback() {
+        phoneLease.cancelMatch();
+    }
+
+    void phoneReplyForwarded(PhoneLease.Reply reply) {
+        // Commit the real reply before sending the next queued PUSH. Power stays on main.
+        if (backgroundWatchface() && phoneLease.forwarded(SystemClock.elapsedRealtime(), reply)) {
+            PassiveDiagnostics.shortenedAppMessage(reply.followUp());
+            scheduleLeaseUpdate();
+        }
+    }
+
+    void phoneDisconnected() {
+        phoneLease.cancelMatch();
+        lease(1500);
     }
 
     void alarmStarted(int kind) {
@@ -738,6 +808,9 @@ final class RuntimeBridge {
     void lease(long milliseconds) {
         long until = SystemClock.elapsedRealtime()+Math.max(1,Math.min(30000,milliseconds));
         incomingLease.accumulateAndGet(until,Math::max);
+        scheduleLeaseUpdate();
+    }
+    private void scheduleLeaseUpdate() {
         if (Looper.myLooper() == main.getLooper()) applyLease();
         else if (leasePosted.compareAndSet(false,true)) main.post(this::applyLease);
     }
@@ -753,6 +826,8 @@ final class RuntimeBridge {
         long now=SystemClock.elapsedRealtime();
         scopedLeases.values().removeIf(until->until<=now);
         long until = Math.max(Math.max(leaseUntil, installUntil), Math.max(bootUntil, sleepPolicy.alarmUntil()));
+        // Shorter phone waits only release phone time. Include generic requests still queued for main.
+        until = Math.max(until, Math.max(phoneLease.until(), incomingLease.get()));
         for(long deadline:scopedLeases.values()) until=Math.max(until,deadline);
         long remaining=until-now;
         boolean leased = remaining > 0;
@@ -780,6 +855,7 @@ final class RuntimeBridge {
         if (value != desiredActive) {
             desiredActive = value;
             if (value) {
+                HostServices.resuming();
                 PassiveDiagnostics.resuming(uiActive, continuous, refreshToken != null);
             }
             if (!value) cancelPulse();
@@ -797,6 +873,7 @@ final class RuntimeBridge {
     boolean eventLeaseActive() {return wake!=null && wake.isHeld();}
     boolean nativeReady() { return ready; }
     boolean nativeIsParked() { return parked; }
+    boolean canDeferHistory() { return BuildConfig.FULL_EMULATION && ready && parked && !desiredActive; }
     void nativeSetActive(boolean value) { active(value); }
     void nativeHeartHistory(long[] history) {
         if (history == null || history.length > 86400 || history.length%2 != 0) return;
@@ -868,17 +945,43 @@ final class RuntimeBridge {
         return 0;
     }
     void nativeWorkouts(long[] spans) { onMain(() -> { if(java.util.Arrays.equals(workouts,spans))return; workouts=spans==null ? null:spans.clone(); command(s->s.workouts(workouts)); }); }
-    void hostHealthSnapshot(long[] v,long[] t,int zone,boolean style) {
-        onMain(()->nativeSnapshot(HostServices.batterySnapshot(),v,t,zone,style));
+    void hostHealthSnapshot(long[] v, long[] t, int zone, boolean style) {
+        nativeSnapshot(null, v, t, zone, style);
     }
-    void batteryChanged(int[] b) { onMain(()-> {
-        PassiveDiagnostics.battery(b);
-        if(java.util.Arrays.equals(battery,b))return;
-        battery=b.clone();if(values!=null)command(s->s.snapshot(battery,values,timestamps,offset,clock24));
-    }); }
+    void batteryChanged(int[] b) {
+        if (b == null || b.length != 5) return;
+        int[] next = b.clone();
+        onMain(() -> {
+            PassiveDiagnostics.battery(next);
+            updateBattery(next);
+        });
+    }
+    private void updateBattery(int[] next) {
+        if (Arrays.equals(battery, next)) return;
+        battery = next;
+        if (values != null) command(service -> service.battery(next));
+    }
     void nativeSnapshot(int[] b, long[] v, long[] t, int zone, boolean style) {
-        onMain(() -> { if(java.util.Arrays.equals(battery,b)&&java.util.Arrays.equals(values,v)&&java.util.Arrays.equals(timestamps,t)&&offset==zone&&clock24==style)return; battery = b.clone(); values = v.clone(); timestamps = t.clone(); offset = zone; clock24 = style;
-            command(s -> s.snapshot(battery,values,timestamps,offset,clock24)); });
+        int count = HealthStore.DAYS * HealthStore.METRICS;
+        if ((b != null && b.length != 5) || v == null || v.length != count
+                || t == null || t.length != count) return;
+        int[] supplied = b == null ? null : b.clone();
+        long[] nextValues = v.clone(), nextTimes = t.clone();
+        onMain(() -> {
+            // A battery broadcast can arrive while the health worker is posting to main.
+            int[] next = supplied == null ? HostServices.batterySnapshot() : supplied;
+            if (offset == zone && clock24 == style && Arrays.equals(values, nextValues)
+                    && Arrays.equals(timestamps, nextTimes)) {
+                updateBattery(next);
+                return;
+            }
+            battery = next;
+            values = nextValues;
+            timestamps = nextTimes;
+            offset = zone;
+            clock24 = style;
+            command(service -> service.snapshot(battery, values, timestamps, offset, clock24));
+        });
     }
     long nativeCopyFrame(Bitmap destination) { return copyFrame(destination,-1); }
     long frameGeneration() {

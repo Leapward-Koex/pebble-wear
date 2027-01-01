@@ -35,6 +35,7 @@ final class QemuEngine extends FirmwareEngine {
     private volatile QemuMonitor monitor;
     private volatile GuestForeground foreground;
     private QemuRpc rpc;
+    private GuestHealth health;
     private GuestDisplay display;
     private volatile boolean ready, parked, closed, desiredActive = true, wanted;
     private volatile boolean parking;
@@ -274,6 +275,7 @@ final class QemuEngine extends FirmwareEngine {
                     events.request(kind, value);
                 }
             });
+            health = new GuestHealth(rpc);
             LocalSocket logging = QemuMonitor.connect(console, child);
             foreground = new GuestForeground(logging, events::foreground, events::log, consoleClosed::countDown);
             if (!BuildConfig.SHARED_FRAMEBUFFER) display = new QemuDisplay(screen, child);
@@ -439,20 +441,7 @@ final class QemuEngine extends FirmwareEngine {
     @Override void nativeCapabilities(int flags) { send(1, () -> command(1, QemuRpc.ints(flags))); }
     @Override void nativeSnapshot(int[] battery, long[] values, long[] times, int offset, boolean clock24) {
         if (battery.length != 5 || values.length != 300 || times.length != 300) return;
-        send(2, () -> {
-            ByteBuffer snapshot = ByteBuffer.allocate(4832).order(ByteOrder.LITTLE_ENDIAN);
-            for (int value : battery) {
-                snapshot.putInt(value);
-            }
-            snapshot.putInt(offset).putInt(clock24 ? 1 : 0).putInt(0);
-            for (long value : values) {
-                snapshot.putLong(value);
-            }
-            for (long time : times) {
-                snapshot.putLong(time);
-            }
-            command(2, snapshot.array());
-        });
+        send(2, () -> health.snapshot(battery, values, times, offset, clock24));
     }
     @Override void nativeAccel(long time, int x, int y, int z, int tap) {
         if (parked || !ready) return;
@@ -487,8 +476,8 @@ final class QemuEngine extends FirmwareEngine {
     }
     @Override void nativeSleep(long[] spans) { spans(6, spans, 2); }
     @Override void nativeWorkouts(long[] spans) { spans(7, spans, 3); }
-    @Override void nativeHeartHistory(long[] rows) { if (rows != null && rows.length <= 86400 && rows.length % 2 == 0) send(202, () -> rpc.upload(2, QemuRpc.longs(rows))); }
-    @Override void nativeStepHistory(long[] rows) { if (rows != null && rows.length <= 129600 && rows.length % 3 == 0) send(203, () -> rpc.upload(3, QemuRpc.longs(rows))); }
+    @Override void nativeHeartHistory(long[] rows) { if (rows != null && rows.length <= 86400 && rows.length % 2 == 0) send(202, () -> health.heart(rows)); }
+    @Override void nativeStepHistory(long[] rows) { if (rows != null && rows.length <= 129600 && rows.length % 3 == 0) send(203, () -> health.steps(rows)); }
     @Override void nativeRestoreSnooze(int id) { send(9, () -> command(9, QemuRpc.ints(id))); }
     @Override void nativeLaunch(int id) { send(10, () -> command(10, QemuRpc.ints(id))); }
     @Override void idleWatchface(int token) {

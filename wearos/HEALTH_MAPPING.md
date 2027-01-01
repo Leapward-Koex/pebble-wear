@@ -6,6 +6,12 @@ phone disconnected. Health Connect is an optional import for provider history,
 including past sleep sessions, workout records and additional measurements. The
 provider decides which records it writes and at what granularity.
 
+The watch saves passive readings and updates current values as they arrive.
+While the guest is parked, the host combines pending requests to reread the
+30-day heart history. The next wake starts one asynchronous refresh, so
+history may briefly lag behind the latest value. Explicit syncs, permission
+changes and data removal still request a full refresh immediately.
+
 On the phone, open **Health → Allow health access**. Choose the measurements
 to share and select one source if prompted. Use **Data source** to switch
 providers, **Sync history now** for a manual import, or **Background sync**

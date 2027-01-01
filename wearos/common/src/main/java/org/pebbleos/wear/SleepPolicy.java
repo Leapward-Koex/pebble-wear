@@ -4,6 +4,7 @@ import java.util.Set;
 
 public final class SleepPolicy {
     public static final long ALARM_MS = 30_000;
+    static final long REPLY_MS = 500;
     private long alarmUntil;
 
     static boolean selected(String app, Set<String> apps) {
@@ -14,7 +15,7 @@ public final class SleepPolicy {
         if (!adaptive || !ready || parked) {
             return 1500;
         }
-        return incoming ? 900 : 500;
+        return incoming ? 900 : REPLY_MS;
     }
 
     long alarmStarted(int kind, long now) {

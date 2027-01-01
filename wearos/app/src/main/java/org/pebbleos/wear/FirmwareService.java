@@ -37,8 +37,10 @@ public final class FirmwareService extends Service implements NativeEngine.Event
     private int restoreWorker=-1;
     private int frameInterval=50;
     private void emitState(String error) {
-        if (events != null) try { events.state(engine.nativeReady(), engine.nativeIsParked(), Process.myPid(), error); }
-        catch (RemoteException ignored) {}
+        if (events != null) try {
+            events.state(engine.nativeReady(), engine.nativeIsParked(), Process.myPid(),
+                    engine instanceof QemuEngine emulator ? emulator.childPid() : 0, error);
+        } catch (RemoteException ignored) {}
     }
     private void boot() {
         input.execute(() -> {
@@ -66,7 +68,7 @@ public final class FirmwareService extends Service implements NativeEngine.Event
                     callback.asBinder().linkToDeath(() -> Process.killProcess(Process.myPid()), 0);
                     if (!booted) { booted = true; boot(); }
                     emitState("");
-                } catch (Exception error) { try { callback.state(false, true, Process.myPid(), error.getMessage()); } catch (RemoteException ignored) {} }
+                } catch (Exception error) { try { callback.state(false, true, Process.myPid(), 0, error.getMessage()); } catch (RemoteException ignored) {} }
             });
         }
         @Override public void refresh(int token) { engine.nativeRefresh(token); }
@@ -123,8 +125,24 @@ public final class FirmwareService extends Service implements NativeEngine.Event
             for (int i = 0; i < count; i++) { samples[2*i] = (byte)pcm[i]; samples[2*i+1] = (byte)(pcm[i]>>8); }
             return count;
         }
-        @Override public void snapshot(int[] b, long[] v, long[] t, int offset, boolean clock24) {
-            if (b != null && v != null && t != null) engine.nativeSnapshot(b,v,t,offset,clock24);
+        // One-way calls on this Binder arrive in order. Each full parcel owns fresh arrays.
+        // Replace them as a unit so queued engine work can keep its original snapshot.
+        private long[] values, timestamps;
+        private int offset;
+        private boolean clock24;
+        @Override public synchronized void snapshot(int[] b, long[] v, long[] t, int zone, boolean style) {
+            int count = HealthStore.DAYS * HealthStore.METRICS;
+            if (b == null || b.length != 5 || v == null || v.length != count
+                    || t == null || t.length != count) return;
+            values = v;
+            timestamps = t;
+            offset = zone;
+            clock24 = style;
+            engine.nativeSnapshot(b, values, timestamps, offset, clock24);
+        }
+        @Override public synchronized void battery(int[] b) {
+            if (values == null || b == null || b.length != 5) return;
+            engine.nativeSnapshot(b, values, timestamps, offset, clock24);
         }
         @Override public void heartHistory(SharedMemory memory,int count) {receiveHistory(memory,count,false);}
         @Override public void stepHistory(SharedMemory memory,int count) {receiveHistory(memory,count,true);}

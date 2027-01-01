@@ -17,6 +17,7 @@ import org.pebbleos.bridge.UsageTotals;
 import org.pebbleos.bridge.WatchOptions;
 import org.pebbleos.bridge.UpdateWire;
 import org.pebbleos.bridge.Wire;
+import org.pebbleos.wear.PassiveDiagnostics.LinkEvent;
 import java.io.*;
 import java.net.Socket;
 import java.util.Set;
@@ -43,6 +44,11 @@ public final class WatchLink extends WearableListenerService {
         return Tasks.call(options, () -> {
             DataMap request = DataMap.fromByteArray(bytes);
             String command = request.getString(WatchOptions.COMMAND, "");
+            if (BuildConfig.FULL_EMULATION && (DiagnosticWire.PHONE_WAKE_START.equals(command)
+                    || DiagnosticWire.PHONE_WAKE_STATUS.equals(command) || DiagnosticWire.PHONE_WAKE_CANCEL.equals(command))) {
+                var sample = DiagnosticWire.PHONE_WAKE_CANCEL.equals(command) ? null : PhoneWakeSession.Sample.read(this);
+                return PassiveDiagnostics.phoneWakeTest(this, nodeId, request, connected.get(), sample).toByteArray();
+            }
             if (BuildConfig.FULL_EMULATION && (DiagnosticWire.MOTION_START.equals(command)
                     || DiagnosticWire.MOTION_STATUS.equals(command) || DiagnosticWire.MOTION_CANCEL.equals(command))) {
                 return MotionDiagnostics.handle(nodeId, request).toByteArray();
@@ -196,6 +202,7 @@ public final class WatchLink extends WearableListenerService {
         if (BuildConfig.FULL_EMULATION) {
             reply.putInt(DiagnosticWire.SCHEMA, DiagnosticWire.VERSION);
             reply.putBoolean(DiagnosticWire.MOTION_TEST, true);
+            reply.putBoolean(DiagnosticWire.PHONE_WAKE_TEST, true);
             reply.putInt(BackupWire.SCHEMA, BackupWire.VERSION);
             reply.putString(WatchOptions.ACTIVE_APP, prefs.getString(WatchOptions.ACTIVE_APP, ""));
             reply.putBoolean(WatchOptions.ADAPTIVE_SLEEP, prefs.getBoolean(WatchOptions.ADAPTIVE_SLEEP, false));
@@ -337,7 +344,7 @@ public final class WatchLink extends WearableListenerService {
             out.writeLong(partial.offset()); out.flush();
             partial.receive(in);
             byte[] archive=partial.verified();
-            RuntimeBridge runtime = awaitFirmware();
+            RuntimeBridge runtime = awaitFirmware(LinkEvent.INSTALL);
             var installed = runtime.installAsync(archive);
             boolean success = false;
             long deadline = android.os.SystemClock.elapsedRealtime()+120000;
@@ -353,15 +360,19 @@ public final class WatchLink extends WearableListenerService {
         } catch (Exception error) { Log.w("PebbleTransfer","Transfer ended: " + error.getClass().getSimpleName()); }
         finally { deadlineHandler.removeCallbacks(close); links.remove(close); client.close(channel); importing.set(false); }
     }
-    private RuntimeBridge awaitFirmware() throws IOException, InterruptedException {
+    private RuntimeBridge awaitFirmware(LinkEvent event) throws IOException, InterruptedException {
         RuntimeBridge runtime = RuntimeBridge.INSTANCE;
         runtime.start(this);
+        boolean first = true;
         long deadline = android.os.SystemClock.elapsedRealtime() + Wire.STARTUP_WAIT_MS;
         while (RuntimeService.enabled(this)) {
             long now = android.os.SystemClock.elapsedRealtime();
             if (now >= deadline) break;
             long renewAt = Math.min(deadline, now + 25_000);
-            if (runtime.nativeIsParked()) {
+            if (first) {
+                PassiveDiagnostics.link(event, runtime.nativeIsParked());
+                first = false;
+            } else if (runtime.nativeIsParked()) {
                 PassiveDiagnostics.trigger(UsageTotals.Metric.PHONE_WAKES);
             }
             try (RuntimeBridge.EventLease lease = runtime.scopedLease(30_000)) {
@@ -386,7 +397,8 @@ public final class WatchLink extends WearableListenerService {
             var output = socket.getOutputStream();
             int token = ThreadLocalRandom.current().nextInt(65536);
             Wire.Frame demo = PebbleNotifications.demo(token);
-            runtime.phoneTraffic(true);
+            runtime.recordPhoneFrame(true, demo);
+            runtime.grantIncomingTime(null, demo, false);
             new Wire.Frame(3, new byte[]{1}).write(output);
             try {
                 if (!vibrate) runtime.mutedNotification();
@@ -412,7 +424,7 @@ public final class WatchLink extends WearableListenerService {
         links.add(close);
         try {
             if (!RuntimeService.enabled(this)) return;
-            RuntimeBridge runtime = awaitFirmware();
+            RuntimeBridge runtime = awaitFirmware(LinkEvent.SETUP);
             try (Socket socket = new Socket(Wire.LOOPBACK_HOST, FIRMWARE_PORT);
                  InputStream incoming = Tasks.await(client.getInputStream(channel), 10, TimeUnit.SECONDS);
                  OutputStream outgoing = Tasks.await(client.getOutputStream(channel), 10, TimeUnit.SECONDS)) {
@@ -423,10 +435,7 @@ public final class WatchLink extends WearableListenerService {
                 try (var alerts = new WatchAlerts(this, channel.getNodeId(), firmware, outgoing, io, close)) {
                     Future<?> send = io.submit(() -> {
                         try {
-                            SppStream.pump(socket.getInputStream(), frame -> {
-                                runtime.phoneTraffic(false);
-                                alerts.session.fromWatch(frame);
-                            });
+                            SppStream.pump(socket.getInputStream(), alerts::fromWatch);
                         } catch (IOException ignored) {
                         } finally {
                             client.close(channel);
@@ -439,7 +448,8 @@ public final class WatchLink extends WearableListenerService {
                         send.cancel(true);
                     }
                 } finally {
-                    runtime.lease(1500);
+                    PassiveDiagnostics.link(LinkEvent.CLOSE, runtime.nativeIsParked());
+                    runtime.phoneDisconnected();
                     try { new Wire.Frame(3, new byte[]{0}).write(firmware); } catch (IOException ignored) {}
                     sockets.remove(socket);
                 }

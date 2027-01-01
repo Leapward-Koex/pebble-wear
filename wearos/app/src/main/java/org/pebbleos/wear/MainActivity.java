@@ -163,13 +163,15 @@ public final class MainActivity extends FragmentActivity
     };
     private final BroadcastReceiver visibleTicks = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
+            if (view == null) return;
+            // Recover from missed display callbacks in either direction. A transition
+            // already refreshes the new surface, including the guest on a real wake.
+            Screen before = screen;
+            syncDisplay();
+            if (before != screen) return;
             if (screen == Screen.INTERACTIVE) {
                 RuntimeBridge.INSTANCE.refreshInteractiveClock();
-            } else if (view != null) {
-                syncDisplay();
-                if (screen != Screen.AMBIENT) {
-                    return;
-                }
+            } else if (screen == Screen.AMBIENT) {
                 if (!Intent.ACTION_TIME_TICK.equals(intent.getAction())) {
                     view.clockChanged();
                 }

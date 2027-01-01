@@ -480,16 +480,17 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun navigate(next: String, stopTest: Boolean = false) {
-        if (page == "Diagnostics" && next != page && diagnostics.state.value.stage != TestStage.IDLE && !stopTest) {
-            AlertDialog.Builder(this).setTitle("Cancel the running test?")
-                .setMessage("Leaving this page stops the test and discards this run.")
-                .setNegativeButton("Keep testing", null)
-                .setPositiveButton("Cancel test") { _, _ -> navigate(next, stopTest = true) }.show()
-            return
-        }
         if (page == "Diagnostics" && next != page) {
+            val test = diagnostics.state.value
+            if (test.phoneWakeId == null && test.stage != TestStage.IDLE && !stopTest) {
+                AlertDialog.Builder(this).setTitle("Cancel the running test?")
+                    .setMessage("Leaving this page stops the test and discards this run.")
+                    .setNegativeButton("Keep testing", null)
+                    .setPositiveButton("Cancel test") { _, _ -> navigate(next, stopTest = true) }.show()
+                return
+            }
             stopObservingDiagnostics()
-            diagnostics.cancel()
+            if (test.phoneWakeId == null) diagnostics.cancel()
         }
         if (page == "Setup" && next != page) {
             stopObservingPairing()
@@ -1119,10 +1120,12 @@ class MainActivity : FragmentActivity() {
     private fun observeDiagnostics() {
         stopObservingDiagnostics()
         diagnostics.select(prefs.getString("watch", null))
+        if (diagnostics.state.value.phoneWakeId != null) message = ""
         diagnosticObserver = lifecycleScope.launch {
             var prior = diagnostics.state.value
             diagnostics.state.collect { state ->
-                if (prior.stage != TestStage.IDLE && state.stage == TestStage.IDLE && prior.history != state.history) {
+                if (prior.stage != TestStage.IDLE && state.stage == TestStage.IDLE &&
+                    (prior.history != state.history || prior.phoneWakeReport != state.phoneWakeReport)) {
                     diagnosticTab = 2
                     scrollPosition = 0
                 }
@@ -1143,6 +1146,12 @@ class MainActivity : FragmentActivity() {
 
     private fun showRemainingTime(state: DiagnosticState) {
         val phase = state.motionPhase
+        if (state.phoneWakeId != null) {
+            val seconds = (state.remaining % 60).toString().padStart(2, '0')
+            countdown?.text = "${state.remaining / 60}:$seconds left"
+            progressBar?.progress = DiagnosticWire.PHONE_WAKE_MS / 1000 - state.remaining
+            return
+        }
         if (phase == null) {
             countdown?.text = "${state.remaining} s left"
             progressBar?.progress = state.seconds - state.remaining
@@ -1169,15 +1178,20 @@ class MainActivity : FragmentActivity() {
         }
         val watchName = prefs.getString("watchName", null).orEmpty().ifBlank { "Your watch" }
         val state = diagnostics.state.value
+        val phoneWake = state.phoneWakeId != null
         if (state.stage != TestStage.IDLE) {
             val motion = state.motionPhase != null
-            body.keepScreenOn = true
+            body.keepScreenOn = !phoneWake
             when (state.stage) {
-                TestStage.STARTING -> busy(if (motion) { "Starting motion test on $watchName…" } else { "Reading initial counters on $watchName…" })
+                TestStage.STARTING -> busy(when {
+                    phoneWake -> "Checking phone wakes on $watchName…"
+                    motion -> "Starting motion test on $watchName…"
+                    else -> "Reading initial counters on $watchName…"
+                })
                 TestStage.FINISHING -> busy("Collecting the final readings…")
                 TestStage.RECORDING -> {
                     val hero = panel(this, HERO, 26, 19)
-                    add(hero, title(this, watchName, 15, LIME), 8)
+                    add(hero, title(this, if (phoneWake) "Phone wakes · $watchName" else watchName, 15, LIME), 8)
                     if (motion) {
                         progressLabel = title(this, "", 19, HERO_INK).apply {
                             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -1187,7 +1201,11 @@ class MainActivity : FragmentActivity() {
                     countdown = title(this, "", if (motion) { 26 } else { 34 }, HERO_INK)
                     add(hero, countdown, 12)
                     progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                        max = if (motion) { 3 * DiagnosticWire.PHASE_MS / 1000 } else { state.seconds }
+                        max = when {
+                            phoneWake -> DiagnosticWire.PHONE_WAKE_MS / 1000
+                            motion -> 3 * DiagnosticWire.PHASE_MS / 1000
+                            else -> state.seconds
+                        }
                         progressTintList = android.content.res.ColorStateList.valueOf(getColor(LIME))
                     }
                     add(hero, progressBar, 2)
@@ -1196,7 +1214,9 @@ class MainActivity : FragmentActivity() {
                 }
                 TestStage.IDLE -> Unit
             }
-            if (motion) {
+            if (phoneWake) {
+                copy("Let the watch dim and keep the phone connected. You can leave this page. Find the report under Results in Battery diagnostics.")
+            } else if (motion) {
                 copy("Keep your wrist raised and leave the face untouched. Motion input returns automatically when the test ends or you cancel.")
             } else {
                 copy("Keep the watch awake and use it normally. The test won’t change the watch’s screen timeout.")
@@ -1206,6 +1226,11 @@ class MainActivity : FragmentActivity() {
         }
         if (state.error.isNotEmpty()) {
             report(state.error)
+            if (phoneWake) {
+                action("Check test again", true) { message = ""; diagnostics.startPhoneWake() }
+                action("Cancel test") { message = ""; diagnostics.cancel() }
+                return
+            }
             if (state.updateRequired || state.motionUpdateRequired) {
                 action("Watch update", true) { navigate("Update") }
             }
@@ -1224,17 +1249,34 @@ class MainActivity : FragmentActivity() {
                 return
             }
             2 -> {
-                if (history == null) {
+                state.phoneWakeReport?.let { report ->
+                    row("Phone wakes", report.substringBefore('\n')) { showPhoneWakeReport(report) }
+                }
+                if (history == null && state.phoneWakeReport == null) {
                     section("No saved tests")
-                    copy("Run a motion or timed test to see emulator CPU use here.")
+                    copy("Run a test to see the results here.")
                     action("Choose a test", true) { diagnosticTab = 1; render() }
-                } else {
+                } else if (history != null) {
                     history.summary()
                     history.details()
                 }
                 return
             }
         }
+        val wake = panel(this, SURFACE, 23, 18)
+        add(wake, title(this, "Phone wakes · 10 min", 19, INK), 8)
+        add(wake, text(this, "See what wakes PebbleOS while the watch is dim. Unplug the watch and leave it connected to your phone. The test saves counts and timings without message content.", 15, INK), 14)
+        add(wake, button(this, "Start phone wake test", FOREST, ON_PRIMARY, 0) {
+            message = ""
+            scrollPosition = 0
+            diagnostics.startPhoneWake()
+        }, if (state.phoneWakeReport == null) 0 else 8)
+        state.phoneWakeReport?.let { report ->
+            add(wake, button(this, "View latest phone wake report", SURFACE, FOREST, LINE) {
+                showPhoneWakeReport(report)
+            }, 0)
+        }
+        add(body, wake, 14)
         val motion = panel(this, MINT, 23, 18)
         add(motion, title(this, "Motion test · 3 × ${DiagnosticWire.PHASE_MS / 1000} s", 19, INK), 8)
         add(motion, text(this, "Leave the same Pebble watchface open and keep your wrist raised. The test asks the watch to stay awake.", 15, INK), 10)
@@ -1261,6 +1303,22 @@ class MainActivity : FragmentActivity() {
             scrollPosition = 0
             diagnostics.start()
         }
+    }
+
+    private fun showPhoneWakeReport(report: String) {
+        AlertDialog.Builder(this).setTitle("Phone wakes")
+            .setMessage(report)
+            .setPositiveButton("Copy report") { _, _ ->
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("Phone wakes", report))
+                Toast.makeText(this, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Clear") { _, _ ->
+                AlertDialog.Builder(this).setTitle("Clear the phone wake report?")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Clear") { _, _ -> diagnostics.clearPhoneWakeReport() }.show()
+            }
+            .setNegativeButton("Close", null).show()
     }
 
     private fun showDashboard(state: WatchUpdateState) {
@@ -1649,7 +1707,7 @@ class MainActivity : FragmentActivity() {
             section("Experimental")
             val adaptive = options.getBoolean(WatchOptions.ADAPTIVE_SLEEP)
             add(body, toggle(this, "Sleep sooner after phone activity",
-                "Shortens the wait after messages. Turn off if sync becomes unreliable.", adaptive) {
+                "Groups background watchface updates and sleeps sooner after replies and music updates. Turn off if sync becomes unreliable.", adaptive) {
                 editSetting(WatchOptions.ADAPTIVE_SLEEP) {
                     putBoolean(WatchOptions.ADAPTIVE_SLEEP, !adaptive)
                 }

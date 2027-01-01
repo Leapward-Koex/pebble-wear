@@ -12,6 +12,8 @@ public final class DisplayPolicyTest {
     private DisplayPolicy.Screen settle(int display, boolean interactive) {
         DisplayPolicy.Screen screen = policy.resolve(true, display, interactive, true);
         for (int attempt = 0; attempt < 6; attempt++) {
+            // A provisional interactive screen draws immediately, before its final safety check.
+            if (screen == INTERACTIVE) return screen;
             int delay = policy.nextRetryMillis();
             if (delay == 0) return screen;
             elapsedMillis += delay;
@@ -28,9 +30,58 @@ public final class DisplayPolicyTest {
         assertEquals(INTERACTIVE, settle(Display.STATE_ON, false));
         assertTrue(elapsedMillis <= 400);
         assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, false, true));
-        assertEquals(0, policy.nextRetryMillis());
+        assertEquals(2000 - elapsedMillis, policy.nextRetryMillis());
         policy.enterAmbient();
         assertEquals(AMBIENT, settle(Display.STATE_ON, false));
+    }
+
+    @Test public void uncorroboratedWakeExpiresEvenWhenThereAreNoFurtherDisplayCallbacks() {
+        for (boolean alwaysOn : new boolean[]{false, true}) {
+            for (int panel : new int[]{Display.STATE_ON, Display.STATE_DOZE}) {
+                boolean power = panel == Display.STATE_DOZE;
+                DisplayPolicy.Screen dim = alwaysOn ? AMBIENT : HIDDEN;
+                long start = elapsedMillis;
+                policy.wake();
+                assertEquals(dim, policy.resolve(true, panel, power, alwaysOn));
+                elapsedMillis += policy.nextRetryMillis();
+                assertEquals(dim, policy.resolve(true, panel, power, alwaysOn));
+                elapsedMillis += policy.nextRetryMillis();
+                assertEquals(INTERACTIVE, policy.resolve(true, panel, power, alwaysOn));
+                assertTrue(policy.transitioning());
+                assertFalse(policy.keepPendingRetry());
+                int deadline = policy.nextRetryMillis();
+                assertEquals(2000, elapsedMillis + deadline - start);
+                elapsedMillis += deadline;
+                assertEquals(dim, policy.resolve(true, panel, power, alwaysOn));
+                assertEquals(0, policy.nextRetryMillis());
+                elapsedMillis += 3_600_000;
+                assertEquals(dim, policy.resolve(true, panel, power, alwaysOn));
+            }
+        }
+    }
+
+    @Test public void duplicateSignalsDoNotProlongTheFallbackAndARealWakeCancelsTheCheck() {
+        policy.wake();
+        elapsedMillis = 150;
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, false, false));
+        elapsedMillis = 1500;
+        policy.wake();
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, false, false));
+        assertEquals(500, policy.nextRetryMillis());
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, true, false));
+        assertEquals(0, policy.nextRetryMillis());
+        elapsedMillis += 60_000;
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, true, false));
+        assertEquals(HIDDEN, policy.resolve(true, Display.STATE_OFF, false, false));
+    }
+
+    @Test public void delayedFallbackCheckDoesNotExtendWakeAfterSuspend() {
+        policy.wake();
+        elapsedMillis = 160;
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_DOZE, true, false));
+        elapsedMillis += 60_000;
+        assertEquals(HIDDEN, policy.resolve(true, Display.STATE_DOZE, true, false));
+        assertEquals(0, policy.nextRetryMillis());
     }
 
     @Test public void wristRaiseWithStaleDozeRestoresTheFaceUntilPowerDrops() {
@@ -76,7 +127,7 @@ public final class DisplayPolicyTest {
         assertEquals(AMBIENT, settle(Display.STATE_DOZE, true));
     }
 
-    @Test public void screenOffCancelsPendingAndConfirmedWakes() {
+    @Test public void screenOffCancelsPendingAndProvisionalWakes() {
         policy.wake();
         assertEquals(AMBIENT, policy.resolve(true, Display.STATE_ON, false, true));
         policy.cancelWake();
@@ -86,6 +137,25 @@ public final class DisplayPolicyTest {
         assertEquals(INTERACTIVE, settle(Display.STATE_ON, false));
         policy.cancelWake();
         assertEquals(AMBIENT, settle(Display.STATE_ON, false));
+    }
+
+    @Test public void sleepRoutineCanDisableAodDuringAFallbackAndTheNextRaiseStillWorks() {
+        policy.wake();
+        elapsedMillis = 140;
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, false, true));
+        elapsedMillis = 1200;
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, false, false));
+        assertEquals(800, policy.nextRetryMillis());
+        elapsedMillis = 2000;
+        assertEquals(HIDDEN, policy.resolve(true, Display.STATE_ON, false, false));
+        assertEquals(0, policy.nextRetryMillis());
+
+        elapsedMillis += 60_000;
+        policy.wake();
+        assertEquals(HIDDEN, policy.resolve(true, Display.STATE_DOZE, false, false));
+        elapsedMillis += policy.nextRetryMillis();
+        assertEquals(INTERACTIVE, policy.resolve(true, Display.STATE_ON, true, false));
+        assertEquals(0, policy.nextRetryMillis());
     }
 
     @Test public void delayedResumeCannotUseAnOldWakeToPromoteABrightPanel() {

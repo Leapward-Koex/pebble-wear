@@ -10,6 +10,12 @@ public final class DiagnosticWire {
     public static final String MOTION_START = "motionStart";
     public static final String MOTION_STATUS = "motionStatus";
     public static final String MOTION_CANCEL = "motionCancel";
+    public static final String PHONE_WAKE_TEST = "phoneWakeTestV1";
+    public static final String PHONE_WAKE_START = "phoneWakeStart";
+    public static final String PHONE_WAKE_STATUS = "phoneWakeStatus";
+    public static final String PHONE_WAKE_CANCEL = "phoneWakeCancel";
+    public static final String PHONE_WAKE_REPORT = "phoneWakeReport";
+    public static final int PHONE_WAKE_MS = 600_000;
     public static final String TEST_ID = "testId";
     public static final String TEST_ERROR = "testError";
     public static final String PHASE = "phase";

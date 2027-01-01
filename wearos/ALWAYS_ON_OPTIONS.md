@@ -57,7 +57,10 @@ readings to agree. If one still lags, it can restore the face with the
 panel on, or with the panel in doze and Android reporting interactive.
 An off or suspended panel stays inactive. Returning to the foreground
 also prompts a check, but cannot trigger this fallback on its own.
-An unconfirmed wake signal expires after two seconds, even while paused.
+A wake based on only one reading is provisional. The app rechecks at two
+seconds from the original signal. If the readings still disagree, it returns
+to ambient or hidden mode. A delayed check after suspend uses the same
+elapsed time limit. An off panel stays hidden.
 
 If an ambient entry arrives while the panel is still on and interactive,
 the clock appears immediately. The app allows 300 ms for the watch to
@@ -67,8 +70,10 @@ A normal wake does not wait for this grace period.
 
 Conflicting signals trigger up to five UI thread checks over 1.89 seconds.
 Progress toward waking restarts the checks. They stop
-when the transition settles or the activity pauses. The existing minute
-tick also checks for a missed wake. This adds no alarms or wake locks.
+when the transition settles or the activity pauses. A provisional wake
+replaces the remaining checks with the single expiry check. The existing
+minute tick also checks for a missed wake or screen-off transition before
+requesting an interactive clock update. This adds no alarms or wake locks.
 The app redraws the latest complete frame on wake even if the watch face
 has not changed, then resumes the [selected appearance](DISPLAY_OPTIONS.md)
 and frame rate. If the guest is ready before its first frame arrives,

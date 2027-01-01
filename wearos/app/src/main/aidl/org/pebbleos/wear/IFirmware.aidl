@@ -32,4 +32,5 @@ interface IFirmware {
     boolean stopForRestore();
     oneway void terminate();
     Bundle diagnostics(boolean ending);
+    oneway void battery(in int[] battery);
 }

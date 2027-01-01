@@ -5,6 +5,8 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.android.gms.wearable.DataMap
+import java.text.DateFormat
+import java.util.Date
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -26,6 +28,7 @@ internal enum class TestStage { IDLE, STARTING, RECORDING, FINISHING }
 
 internal data class UsageState(
     val report: UsageReport? = null,
+    val phoneWakeSupported: Boolean? = null,
     val loading: Boolean = false,
     val error: String = ""
 )
@@ -38,6 +41,8 @@ internal data class DiagnosticState(
     val updateRequired: Boolean = false,
     val motionUpdateRequired: Boolean = false,
     val motionPhase: Int? = null,
+    val phoneWakeId: String? = null,
+    val phoneWakeReport: String? = null,
     val history: DiagnosticHistory = DiagnosticHistory(),
     val usage: UsageState = UsageState()
 )
@@ -45,6 +50,7 @@ internal data class DiagnosticState(
 internal class BatteryDiagnostics(private val application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("bridge", 0)
     private val saved = application.getSharedPreferences("diagnosticHistoryV1", 0)
+    private val wakes = application.getSharedPreferences("phoneWakeTestsV1", 0)
     private val current = MutableStateFlow(DiagnosticState())
     val state = current.asStateFlow()
     private var owner: String? = null
@@ -53,11 +59,17 @@ internal class BatteryDiagnostics(private val application: Application) : Androi
 
     fun select(node: String?) {
         if (owner != node) {
-            cancel()
+            job?.cancel()
             usageJob?.cancel()
             owner = node
             val encoded = node?.let { saved.getString(it, null) }.orEmpty()
-            current.value = DiagnosticState(history = DiagnosticHistory.decode(encoded))
+            current.value = DiagnosticState(history = DiagnosticHistory.decode(encoded),
+                phoneWakeId = node?.let { wakes.getString("id:$it", null) },
+                phoneWakeReport = node?.let { wakes.getString("report:$it", null) })
+        }
+        if (current.value.phoneWakeId != null) {
+            if (current.value.stage == TestStage.IDLE) startPhoneWake()
+            return
         }
         refreshUsage()
     }
@@ -75,9 +87,10 @@ internal class BatteryDiagnostics(private val application: Application) : Androi
                 val reply = request(node, command) { putBoolean(UsageTotals.PAYLOAD, true) }
                 val totals = reply.getLongArray(UsageTotals.PAYLOAD)
                 if (totals == null) {
-                    UsageState(error = "Install the included watch update to see everyday battery use.")
+                    UsageState(error = "Install the included watch update to see everyday battery use.", phoneWakeSupported = false)
                 } else {
-                    UsageState(report = UsageReport(totals, reply.getInt(WatchOptions.WATCH_VERSION_CODE)))
+                    UsageState(report = UsageReport(totals, reply.getInt(WatchOptions.WATCH_VERSION_CODE)),
+                        phoneWakeSupported = reply.supportsPhoneWakes())
                 }
             } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
@@ -123,7 +136,95 @@ internal class BatteryDiagnostics(private val application: Application) : Androi
     fun cancel() {
         job?.cancel()
         job = null
-        current.value = current.value.copy(stage = TestStage.IDLE, remaining = 0, motionPhase = null)
+        val node = owner
+        val id = current.value.phoneWakeId
+        if (node != null && id != null && wakes.getString("id:$node", null) == id) {
+            wakes.edit().remove("id:$node").remove("started:$node").apply()
+            viewModelScope.launch {
+                runCatching {
+                    withTimeout(3_000L) {
+                        application.watchRequest(node, PHONE_WAKE_CANCEL) { putString(TEST_ID, id) }
+                    }
+                }
+            }
+        }
+        current.value = current.value.copy(stage = TestStage.IDLE, remaining = 0, motionPhase = null,
+            phoneWakeId = null, error = "")
+    }
+
+    private fun DataMap.supportsPhoneWakes() = getInt(SCHEMA, 0) == VERSION && getBoolean(PHONE_WAKE_TEST, false)
+
+    fun startPhoneWake() {
+        val node = owner ?: return
+        val state = current.value
+        if (state.stage != TestStage.IDLE) return
+        val id = state.phoneWakeId ?: UUID.randomUUID().toString()
+        current.value = state.copy(stage = TestStage.STARTING, phoneWakeId = id, error = "",
+            updateRequired = false, motionUpdateRequired = false)
+        job = viewModelScope.launch {
+            try {
+                val starting = state.phoneWakeId == null
+                if (starting) {
+                    usageJob?.join()
+                    val supported = current.value.usage.phoneWakeSupported ?: request(node, "read").supportsPhoneWakes()
+                    if (!supported) {
+                        current.value = current.value.copy(phoneWakeId = null)
+                        fail("Install the included watch update to test phone wakes.", updateRequired = true)
+                        return@launch
+                    }
+                    // Recover by ID even if the phone exits before the start reply arrives.
+                    wakes.edit().putString("id:$node", id).putLong("started:$node", System.currentTimeMillis()).apply()
+                }
+                suspend fun send(command: String): DataMap {
+                    val reply = request(node, command) { putString(TEST_ID, id) }
+                    require(reply.supportsPhoneWakes() && reply.getString(TEST_ID) == id)
+                    return reply
+                }
+                var reply = send(if (starting) PHONE_WAKE_START else PHONE_WAKE_STATUS)
+                if (!reply.containsKey(TEST_ERROR) && !reply.containsKey(PHONE_WAKE_REPORT)) {
+                    val remaining = reply.getLong(REMAINING_MS, -1L)
+                    require(remaining in 1L..PHONE_WAKE_MS.toLong())
+                    // Only the phone countdown changes until the watch's window has elapsed.
+                    countdown(remaining, null)
+                    current.value = current.value.copy(stage = TestStage.FINISHING)
+                    // Allow for a small difference between the phone and watch clocks.
+                    delay(500L)
+                    reply = send(PHONE_WAKE_STATUS)
+                }
+                finishPhoneWake(node, reply)
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (wakes.getString("id:$node", null) == id) {
+                    fail("Couldn’t retrieve the test. Bring the watch nearby and retry.")
+                } else {
+                    current.value = current.value.copy(phoneWakeId = null)
+                    fail("Couldn’t reach the watch. Check the Wear OS connection and try again.")
+                }
+            }
+        }
+    }
+
+    private fun finishPhoneWake(node: String, reply: DataMap) {
+        val change = wakes.edit().remove("id:$node").remove("started:$node")
+        val error = reply.getString(TEST_ERROR)
+        var dated = current.value.phoneWakeReport
+        if (error == null) {
+            val report = requireNotNull(reply.getString(PHONE_WAKE_REPORT))
+            require(report.isNotBlank())
+            val start = Date(wakes.getLong("started:$node", System.currentTimeMillis()))
+            val date = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(start)
+            dated = "Started $date\n$report"
+            change.putString("report:$node", dated)
+        }
+        change.apply()
+        current.value = current.value.copy(stage = TestStage.IDLE, remaining = 0,
+            phoneWakeId = null, phoneWakeReport = dated, error = error.orEmpty())
+    }
+
+    fun clearPhoneWakeReport() {
+        val node = owner ?: return
+        wakes.edit().remove("report:$node").apply()
+        current.value = current.value.copy(phoneWakeReport = null)
     }
 
     fun start() = startTest(motion = false)
@@ -158,7 +259,7 @@ internal class BatteryDiagnostics(private val application: Application) : Androi
                 val record = SavedDiagnostic(System.currentTimeMillis(), BuildConfig.VERSION_CODE, report)
                 val history = current.value.history.save(record)
                 saved.edit().putString(node, history.encode()).apply()
-                current.value = DiagnosticState(seconds = seconds, history = history, usage = current.value.usage)
+                current.value = current.value.copy(stage = TestStage.IDLE, remaining = 0, motionPhase = null, history = history)
             } catch (_: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
                 fail("The watch didn’t reply in time. Keep it nearby and try again.")
