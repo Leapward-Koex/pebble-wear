@@ -30,6 +30,7 @@ final class QemuEngine extends FirmwareEngine {
     private boolean flushPosted;
     private final Object displayGate = new Object();
     private boolean displayDirty = true;
+    private boolean builtInApp; // guarded by displayGate
     private long appFrameDeadline = -1; // guarded by displayGate
     private java.lang.Process child;
     private volatile QemuMonitor monitor;
@@ -268,6 +269,7 @@ final class QemuEngine extends FirmwareEngine {
                         // Some apps paint their first complete view after the launch transition.
                         // Take one settled frame without turning on continuous polling.
                         synchronized (displayGate) {
+                            builtInApp = value == -1;
                             appFrameDeadline = SystemClock.elapsedRealtime() + 300;
                             displayGate.notifyAll();
                         }
@@ -333,7 +335,8 @@ final class QemuEngine extends FirmwareEngine {
                             else displayGate.wait(Math.max(1, appFrameDeadline - now));
                             continue;
                         }
-                        long remaining = lastFrameStart < 0 ? 0 : lastFrameStart + frameInterval - now;
+                        int interval = RenderPolicy.guestInterval(frameInterval, builtInApp && input.verticalPan());
+                        long remaining = lastFrameStart < 0 ? 0 : lastFrameStart + interval - now;
                         if (remaining > 0) { displayGate.wait(remaining); continue; }
                         frameStart = now;
                         displayDirty = false;

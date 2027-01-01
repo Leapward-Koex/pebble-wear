@@ -59,12 +59,16 @@ final class QemuMonitor implements Closeable, QemuInput.Sink {
                 ",\"key\":{\"type\":\"qcode\",\"data\":\"" + KEY_CODES[key] + "\"}}}]}}\n");
         reply("input-send-event", requestId);
     }
+    static int absoluteCoordinate(int pixel) {
+        // pebble_touch.c decodes floor(value * 260 / 32767). Aim at the centre of each pixel.
+        return (2 * pixel + 1) * 32767 / (2 * DisplayGeometry.GUEST);
+    }
     @Override public synchronized void touch(boolean down, int horizontal, int vertical) throws IOException {
         int requestId = ++sequence;
         output.write("{\"execute\":\"input-send-event\",\"id\":" + requestId +
                 ",\"arguments\":{\"events\":[{\"type\":\"abs\",\"data\":{\"axis\":\"x\",\"value\":" +
-                horizontal * 32767 / 259 + "}},{\"type\":\"abs\",\"data\":{\"axis\":\"y\",\"value\":" +
-                vertical * 32767 / 259 + "}},{\"type\":\"btn\",\"data\":{\"button\":\"left\",\"down\":" +
+                absoluteCoordinate(horizontal) + "}},{\"type\":\"abs\",\"data\":{\"axis\":\"y\",\"value\":" +
+                absoluteCoordinate(vertical) + "}},{\"type\":\"btn\",\"data\":{\"button\":\"left\",\"down\":" +
                 down + "}}]}}\n");
         reply("input-send-event", requestId);
     }

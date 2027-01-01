@@ -11,4 +11,9 @@ final class RenderPolicy {
         }
         return "smooth".equals(mode) ? MIN_INTERVAL_MS : 34;
     }
+
+    static int guestInterval(int configured, boolean scrolling) {
+        // Live touch navigation can redraw every 16 ms, independently of the animation timer.
+        return scrolling && configured == MIN_INTERVAL_MS ? 16 : configured;
+    }
 }
