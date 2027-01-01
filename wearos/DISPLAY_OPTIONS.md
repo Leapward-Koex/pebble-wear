@@ -47,7 +47,7 @@ At exactly 2×, the renderer aligns the artwork and grid to alternating display 
 
 Open **Settings → Battery** on the phone. Under **Performance**, select **Battery saver**, **Balanced** or **Smooth**.
 
-Build 23 targets up to **36 fps** in Smooth mode, matching the existing 28 ms PebbleOS animation interval. Balanced and Battery saver retain their 34 ms and 100 ms intervals. Power saving and moderate or higher thermal status limit delivery to 10 fps. The emulator waits for a guest draw and continues to sleep between updates. The selected rate is a ceiling, so fewer frames are expected on static screens and short animations.
+Smooth mode normally matches the 28 ms PebbleOS animation interval (about **36 fps**). During a vertical drag in a built-in app, it can show new menu frames every 16 ms until you lift your finger. Balanced and Battery saver retain their 34 ms and 100 ms intervals. Power saving and moderate or higher thermal status limit delivery to 10 fps. The emulator waits for a guest draw and continues to sleep between updates. The selected rate is a ceiling, so fewer frames are expected on static screens and short animations.
 
 On Android 13 and later, hardware canvases use a runtime shader for pixel scaling, colour and grid lines. The same sampling tables drive the software fallback. The firmware service checks the shared pixel buffer directly for the legacy scaling pattern. It sends the result with the frame, avoiding a second full-frame bitmap read on the UI thread in the shader path. The display swaps two reusable bitmaps and presents the newest complete frame. The ambient clock and watch-face snapshots use their existing rendering paths.
 

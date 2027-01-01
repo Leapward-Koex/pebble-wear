@@ -566,7 +566,7 @@ final class PebbleView extends View {
         } else {
             int anchor = menuPan.move(nextX, nextY);
             if (anchor >= 0) {
-                sendTouch(nextX, anchor);
+                sendTouch(menuPan.anchorX(nextX), anchor);
             }
             nextY = menuPan.adjusted(nextY);
         }

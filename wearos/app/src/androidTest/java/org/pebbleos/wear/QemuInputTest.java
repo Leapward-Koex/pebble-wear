@@ -9,6 +9,7 @@ import static org.junit.Assert.*;
 public final class QemuInputTest {
     private final QemuInput input = new QemuInput();
     private final List<String> events = new ArrayList<>();
+    private final List<Long> touchTimes = new ArrayList<>();
     private long pressed, released;
     private final QemuInput.Sink sink = new QemuInput.Sink() {
         @Override public void key(int key, boolean down) {
@@ -20,6 +21,7 @@ public final class QemuInputTest {
             events.add("key " + key + " " + down);
         }
         @Override public void touch(boolean down, int horizontal, int vertical) {
+            touchTimes.add(System.nanoTime());
             events.add((down ? "touch " : "release ") + horizontal + "," + vertical);
         }
     };
@@ -64,6 +66,90 @@ public final class QemuInputTest {
         input.touch(false, 55, 153);
         drain();
         assertEquals(List.of("touch 55,164", "touch 55,153", "release 55,153"), events);
+    }
+
+    @Test public void allTouchPixelsRoundTripThroughTheQemuController() {
+        for (int pixel = 0; pixel < 260; pixel++) {
+            int absolute = QemuMonitor.absoluteCoordinate(pixel);
+            assertEquals(pixel, absolute * 260 / 32767);
+        }
+    }
+
+    @Test public void angledMenuDragHasAVerticalAnchorThenTheActualFingerDisplacement() throws Exception {
+        MenuPan pan = new MenuPan();
+        for (int sign : new int[]{-1, 1}) {
+            int x = 130 + sign * 12;
+            int y = 130 + sign * 40;
+            pan.begin(true, 130, 130);
+            input.touch(true, 130, 130);
+            int anchor = pan.move(x, y);
+            int anchorX = pan.anchorX(x);
+            assertTrue(Math.abs(anchor - 130) > 2 * Math.abs(anchorX - 130));
+            assertEquals(sign * 34, pan.adjusted(y) - anchor);
+            input.touch(true, anchorX, anchor);
+            assertTrue(input.verticalPan());
+            input.touch(true, x, pan.adjusted(y));
+            input.touch(false, x, pan.adjusted(y));
+            assertFalse(input.verticalPan());
+            drain();
+            assertEquals(List.of("touch 130,130", "touch " + anchorX + "," + anchor,
+                    "touch " + x + "," + pan.adjusted(y), "release " + x + "," + pan.adjusted(y)), events);
+            for (int i = 1; i < touchTimes.size(); i++) {
+                assertTrue(touchTimes.get(i) - touchTimes.get(i - 1) >= TimeUnit.MILLISECONDS.toNanos(7));
+            }
+            events.clear();
+            touchTimes.clear();
+        }
+    }
+
+    @Test public void onlySmoothModeCanFollowTheLiveVerticalDragCadence() {
+        input.touch(true, 130, 130);
+        input.touch(true, 135, 140);
+        assertFalse(input.verticalPan());
+        input.touch(true, 135, 141);
+        assertTrue(input.verticalPan());
+        assertEquals(16, RenderPolicy.guestInterval(RenderPolicy.interval("smooth", false, 0), input.verticalPan()));
+        assertEquals(34, RenderPolicy.guestInterval(RenderPolicy.interval("balanced", false, 0), true));
+        assertEquals(100, RenderPolicy.guestInterval(RenderPolicy.interval("saver", false, 0), true));
+        assertEquals(100, RenderPolicy.guestInterval(RenderPolicy.interval("smooth", true, 0), true));
+        assertEquals(100, RenderPolicy.guestInterval(RenderPolicy.interval("smooth", false, 2), true));
+        input.stopInput(true);
+        assertFalse(input.verticalPan());
+        assertEquals(28, RenderPolicy.guestInterval(28, input.verticalPan()));
+        input.touch(true, 130, 130);
+        input.touch(true, 145, 131);
+        input.touch(true, 145, 190);
+        assertFalse(input.verticalPan());
+    }
+
+    @Test public void aDiagonalMoveDoesNotDisplaceTheFirstDecisivePanPoint() throws Exception {
+        input.touch(true, 100, 100);
+        input.touch(true, 107, 114); // exactly 2:1 is still ambiguous to PebbleOS
+        input.touch(true, 107, 115);
+        input.touch(true, 107, 120);
+        input.touch(true, 107, 190);
+        input.touch(false, 107, 190);
+        input.touch(true, 100, 100);
+        input.touch(true, 88, 89);
+        input.touch(true, 77, 89);
+        input.touch(true, 50, 89);
+        input.touch(false, 50, 89);
+        drain();
+        assertEquals(List.of("touch 100,100", "touch 107,114", "touch 107,115", "touch 107,190",
+                "release 107,190", "touch 100,100", "touch 88,89", "touch 77,89", "touch 50,89",
+                "release 50,89"), events);
+    }
+
+    @Test public void returningFromDiagonalTravelCannotTurnTheGestureIntoATap() throws Exception {
+        input.touch(true, 100, 100);
+        input.touch(true, 102, 103);
+        input.touch(true, 112, 111);
+        input.touch(true, 115, 115);
+        input.touch(true, 100, 100);
+        input.touch(false, 100, 100);
+        drain();
+        assertEquals(List.of("touch 100,100", "touch 102,103", "touch 112,111", "touch 100,100",
+                "release 100,100"), events);
     }
 
     @Test public void parkReleasesHeldInputOnceAndResetsTheContact() throws Exception {

@@ -4,6 +4,8 @@ package org.pebbleos.wear;
 final class MenuPan {
     private static final int START_DISTANCE = 6;
     private static final int GUEST_START = 12;
+    // PebbleOS requires |dy| > 2 * |dx| at the synthetic start, even for a long first move.
+    private static final int MAX_ANCHOR_DRIFT = (GUEST_START - 1) / 2;
     private int startX;
     private int startY;
     private boolean candidate;
@@ -32,11 +34,15 @@ final class MenuPan {
         return -1;
     }
 
+    int anchorX(int horizontal) {
+        return Math.max(startX - MAX_ANCHOR_DRIFT, Math.min(startX + MAX_ANCHOR_DRIFT, horizontal));
+    }
+
     int adjusted(int vertical) {
         return clamp(vertical + offset);
     }
 
     private static int clamp(int coordinate) {
-        return Math.max(0, Math.min(259, coordinate));
+        return Math.max(0, Math.min(DisplayGeometry.GUEST - 1, coordinate));
     }
 }
